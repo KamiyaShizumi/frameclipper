@@ -1,0 +1,780 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type {
+  LocalizedNotice,
+  Notice,
+  ShortcutActionId,
+  StillFormat,
+  StreamAction,
+  StreamKind,
+  TaskPhase,
+} from "../core/contract.ts";
+
+export interface Dictionary {
+  appName: string;
+  appTagline: string;
+  simulatedBadge: string;
+  simulatedBanner: string;
+  openMedia: string;
+  settings: string;
+  about: string;
+  language: string;
+  devSimToggle: string;
+  unknown: string;
+  none: string;
+  close: string;
+  cancel: string;
+  confirm: string;
+  save: string;
+  apply: string;
+  reset: string;
+  copy: string;
+  copied: string;
+  browse: string;
+  retry: string;
+  details: string;
+  emptyStateTitle: string;
+  emptyStateHint: string;
+  panelResize: string;
+  dropNotFixture: string;
+  panelPreviewTitle: string;
+  panelExportTitle: string;
+  toasts: {
+    markedIn: (frame: number) => string;
+    markedOut: (frame: number) => string;
+    settingsSaved: string;
+    taskStarted: (taskId: string) => string;
+    taskCancelled: (taskId: string) => string;
+    copied: string;
+    streamSwitched: (index: number) => string;
+    indexCompleted: string;
+  };
+  mediaSummary: {
+    container: string;
+    size: string;
+    duration: string;
+    videoStreams: string;
+    audioStreams: string;
+    subtitleStreams: string;
+    coversAndAttachments: string;
+    chapters: string;
+    activeVideoStream: string;
+    technicalDetails: string;
+    hideDetails: string;
+    streamSummaryCompact: (v: number, a: number, s: number, c: number) => string;
+    streamIndex: string;
+    kind: string;
+    codec: string;
+    resolution: string;
+    pixelFormat: string;
+    timeBase: string;
+    language: string;
+    title: string;
+    colorspace: string;
+    hdrMetadata: string;
+    sarDar: string;
+    rotation: string;
+    sampleRate: string;
+    channels: string;
+    sha256: string;
+    toolVersion: string;
+  };
+  streamKinds: Record<StreamKind, string>;
+  streamKindShort: Record<StreamKind, string>;
+  preview: {
+    fitMode: string;
+    originalMode: string;
+    recenter: string;
+    panHint: string;
+    panLeft: string;
+    panUp: string;
+    panDown: string;
+    panRight: string;
+    audioTrack: string;
+    subtitlesToggle: string;
+    subtitlesNeverBurned: string;
+    accuracyConfirmed: string;
+    accuracyPending: string;
+    copyFrame: string;
+    fullscreen: string;
+    exitFullscreen: string;
+    previewOnlyNotice: string;
+  };
+  transport: {
+    firstFrame: string;
+    prevStep: string;
+    play: string;
+    pause: string;
+    nextStep: string;
+    lastFrame: string;
+    markIn: string;
+    markOut: string;
+    jumpTo: string;
+    precisionMs: string;
+    precisionUs: string;
+    frameCounter: string;
+    unknownTotal: string;
+    indexedThrough: string;
+    indexPartialBadge: string;
+    indexCompleteBadge: string;
+    stepGearLabel: string;
+    stepGearFrames: string;
+    ptsLabel: string;
+  };
+  timeline: {
+    title: string;
+    frameLabel: (number: number) => string;
+    zoomOut: string;
+    zoomIn: string;
+    zoomReset: string;
+    keyframeHint: string;
+    unindexedRegion: string;
+    inMarker: string;
+    outMarker: string;
+    empty: string;
+    pagePrev: string;
+    pageNext: string;
+    pageRange: (first: number, last: number) => string;
+  };
+  exportPanel: {
+    modeStill: string;
+    modeClip: string;
+    targetMode: string;
+    targetSingle: string;
+    targetBatch: string;
+    targetInterval: string;
+    addressKindLabel: string;
+    addressKindFrame: string;
+    addressKindTime: string;
+    useCurrentFrame: string;
+    targetInputLabel: string;
+    batchHint: string;
+    intervalStart: string;
+    intervalEnd: string;
+    intervalStep: string;
+    stillMode: string;
+    losslessImageMode: string;
+    nativePixelsMode: string;
+    stillFormat: string;
+    allowDuplicates: string;
+    allowDuplicatesHint: string;
+    clipStart: string;
+    clipEnd: string;
+    clipMode: string;
+    streamCopyMode: string;
+    frameAccurateMode: string;
+    container: string;
+    videoEncoder: string;
+    encoderAuto: string;
+    streamSelection: string;
+    referenceStreamLocked: string;
+    streamRetain: string;
+    streamExclude: string;
+    streamSeparate: string;
+    outputDirectory: string;
+    noDefaultOutputDir: string;
+    setDefaultDir: string;
+    validationLevel: string;
+    validationDefault: string;
+    validationDeep: string;
+    runPreflight: string;
+    preflightStale: string;
+    mappedFrameHint: (frame: number, time: string) => string;
+    inclusiveCountHint: (first: number, last: number, count: number) => string;
+  };
+  stillFormats: Record<StillFormat, string>;
+  planCard: {
+    title: string;
+    empty: string;
+    statusReady: string;
+    statusNeedsConfirmation: string;
+    statusBlocked: string;
+    requestedRange: string;
+    actualRange: string;
+    rangeEvidenceEstimated: string;
+    rangeEvidenceVerified: string;
+    framesCount: string;
+    remuxNoReencode: string;
+    willReencodeBanner: string;
+    streamPlan: string;
+    warnings: string;
+    confirmationsTitle: string;
+    confirmationsHint: string;
+    filenamePreview: string;
+    sequenceNote: string;
+    expectedOutputs: string;
+    startExport: string;
+    confirmRemaining: (count: number) => string;
+    staleReason: string;
+    blockedReason: string;
+  };
+  streamActions: Record<StreamAction, string>;
+  tasks: {
+    title: string;
+    empty: string;
+    progressUnknown: string;
+    speed: string;
+    eta: string;
+    cancelTask: string;
+    commitLocked: string;
+    retryTask: string;
+    viewLog: string;
+    simulatedNotice: string;
+    outputPaths: string;
+    globalNumbers: string;
+    validationLabel: string;
+    validationSimulated: string;
+    copyLog: string;
+  };
+  taskPhases: Record<TaskPhase, string>;
+  pathPicker: {
+    openFileTitle: string;
+    selectDirTitle: string;
+    currentPath: string;
+    goUp: string;
+    go: string;
+    emptyDir: string;
+    openSelectedFile: string;
+    selectCurrentDir: string;
+    directoryType: string;
+    fileType: string;
+    keyboardHint: string;
+  };
+  jumpDialog: {
+    title: string;
+    modeFrame: string;
+    modeTime: string;
+    inputLabel: string;
+    placeholderFrame: string;
+    placeholderTime: string;
+    jumpAction: string;
+  };
+  clipboardDialog: {
+    title: string;
+    body: string;
+    conversionNote: string;
+    noSequenceNote: string;
+    confirmCopy: string;
+  };
+  settingsDialog: {
+    title: string;
+    tabGeneral: string;
+    tabShortcuts: string;
+    tabStorage: string;
+    localeLabel: string;
+    precisionLabel: string;
+    defaultOutputDir: string;
+    defaultValidation: string;
+    shortcutAction: string;
+    shortcutKey: string;
+    shortcutPressKey: string;
+    shortcutConflict: string;
+    resetShortcuts: string;
+    storageSimBanner: string;
+    storageRootTitle: string;
+    storageBuckets: {
+      cache: string;
+      logs: string;
+      temp: string;
+      protectedData: string;
+    };
+    clearCacheBtn: string;
+    clearCacheDone: string;
+  };
+  aboutDialog: {
+    title: string;
+    purpose: string;
+    developerLabel: string;
+    licenseLabel: string;
+    versionLabel: string;
+    compileWeekLabel: string;
+    toolVersionLabel: string;
+    mockBlankValue: string;
+    viewLicense: string;
+    thirdPartyTitle: string;
+    copyDiagnostics: string;
+  };
+  devSim: {
+    title: string;
+    partialIndex: string;
+    finishIndex: string;
+    previewLatency: string;
+    reopenSource: string;
+    advanceTask: string;
+    forceFail: string;
+    forceInterrupt: string;
+    noActiveTask: string;
+  };
+  shortcutNames: Record<ShortcutActionId, string>;
+  formatNotice: (notice: Notice) => LocalizedNotice;
+}
+
+export const zhCN: Dictionary = {
+  appName: "Frame Clipper",
+  appTagline: "精确静帧提取与无损视频片段截取",
+  simulatedBadge: "模拟数据",
+  simulatedBanner: "当前使用模拟数据，预览与导出不会读写本地文件。",
+  openMedia: "打开媒体",
+  settings: "设置",
+  about: "关于",
+  language: "语言",
+  devSimToggle: "模拟调试",
+  unknown: "未知",
+  none: "无",
+  close: "关闭",
+  cancel: "取消",
+  confirm: "确认",
+  save: "保存",
+  apply: "应用",
+  reset: "恢复默认",
+  copy: "复制",
+  copied: "已复制",
+  browse: "浏览",
+  retry: "重试",
+  details: "详情",
+  emptyStateTitle: "打开视频，查看每一帧",
+  emptyStateHint: "选择视频文件，或拖放到此处开始。",
+  panelResize: "调整预览区宽度",
+  dropNotFixture: "模拟模式仅包含示例文件 C:\\FrameClipperFixtures\\Theater.mkv，暂不支持外部拖放文件。",
+  panelPreviewTitle: "面板 1 - 视频预览与时间线",
+  panelExportTitle: "静帧与视频导出",
+  toasts: {
+    markedIn: (frame) => `已设起点：第 ${frame} 帧`,
+    markedOut: (frame) => `已设终点：第 ${frame} 帧`,
+    settingsSaved: "设置已保存",
+    taskStarted: (taskId) => `已加入任务队列：${taskId}`,
+    taskCancelled: (taskId) => `已取消任务：${taskId}`,
+    copied: "已复制到剪贴板",
+    streamSwitched: (index) => `已切换活动视频流至 #${index}`,
+    indexCompleted: "帧索引已完成",
+  },
+  mediaSummary: {
+    container: "容器",
+    size: "大小",
+    duration: "时长",
+    videoStreams: "时序视频",
+    audioStreams: "音轨",
+    subtitleStreams: "字幕轨",
+    coversAndAttachments: "封面/附件",
+    chapters: "章节",
+    activeVideoStream: "活动视频流",
+    technicalDetails: "技术详情",
+    hideDetails: "收起详情",
+    streamSummaryCompact: (v, a, s, c) => `${v} 视 / ${a} 音 / ${s} 字 / ${c} 封/附`,
+    streamIndex: "流索引",
+    kind: "类型",
+    codec: "编码",
+    resolution: "分辨率",
+    pixelFormat: "像素格式",
+    timeBase: "时间基",
+    language: "语言",
+    title: "标题",
+    colorspace: "色彩空间",
+    hdrMetadata: "HDR 元数据",
+    sarDar: "SAR / DAR",
+    rotation: "旋转",
+    sampleRate: "采样率",
+    channels: "声道",
+    sha256: "SHA-256",
+    toolVersion: "探测工具",
+  },
+  streamKinds: {
+    video: "时序视频",
+    audio: "音频",
+    subtitle: "字幕",
+    attached_picture: "附加封面",
+    attachment: "附件",
+    data: "数据",
+    unknown: "未知",
+  },
+  streamKindShort: {
+    video: "视",
+    audio: "音",
+    subtitle: "字",
+    attached_picture: "封",
+    attachment: "附",
+    data: "数",
+    unknown: "?",
+  },
+  preview: {
+    fitMode: "适应",
+    originalMode: "100%",
+    recenter: "居中",
+    panHint: "100% 原始像素，拖拽或点按平移",
+    panLeft: "向左平移",
+    panUp: "向上平移",
+    panDown: "向下平移",
+    panRight: "向右平移",
+    audioTrack: "预览音轨",
+    subtitlesToggle: "字幕",
+    subtitlesNeverBurned: "字幕预览（不影响导出）",
+    accuracyConfirmed: "已确认",
+    accuracyPending: "待确认",
+    copyFrame: "复制帧",
+    fullscreen: "全屏",
+    exitFullscreen: "退出全屏",
+    previewOnlyNotice: "预览显示设置不影响导出结果",
+  },
+  transport: {
+    firstFrame: "首帧",
+    prevStep: "上一档位",
+    play: "播放",
+    pause: "暂停",
+    nextStep: "下一档位",
+    lastFrame: "末帧",
+    markIn: "起点",
+    markOut: "终点",
+    jumpTo: "跳转",
+    precisionMs: "毫秒 ms",
+    precisionUs: "微秒 μs",
+    frameCounter: "帧",
+    unknownTotal: "未知",
+    indexedThrough: "已索引至",
+    indexPartialBadge: "部分索引",
+    indexCompleteBadge: "索引完成",
+    stepGearLabel: "步进档位",
+    stepGearFrames: "帧",
+    ptsLabel: "PTS",
+  },
+  timeline: {
+    title: "帧时间线",
+    frameLabel: (number) => `第 ${number} 帧`,
+    zoomOut: "缩小",
+    zoomIn: "放大",
+    zoomReset: "重置",
+    keyframeHint: "关键帧候选",
+    unindexedRegion: "未索引区域",
+    inMarker: "起点",
+    outMarker: "终点",
+    empty: "打开媒体后显示精确帧时间线",
+    pagePrev: "上一页",
+    pageNext: "下一页",
+    pageRange: (first, last) => `第 ${first}-${last} 帧`,
+  },
+  exportPanel: {
+    modeStill: "静帧提取",
+    modeClip: "视频截取",
+    targetMode: "提取范围",
+    targetSingle: "单帧",
+    targetBatch: "批量列表",
+    targetInterval: "固定间隔",
+    addressKindLabel: "定位方式",
+    addressKindFrame: "帧号",
+    addressKindTime: "时间",
+    useCurrentFrame: "取当前帧",
+    targetInputLabel: "目标位置",
+    batchHint: "每行或逗号分隔输入帧号（如 1, f:3）或时间（如 0.250, 00:00:00.250）",
+    intervalStart: "起始",
+    intervalEnd: "结束",
+    intervalStep: "步长",
+    stillMode: "静帧模式",
+    losslessImageMode: "无损图像模式",
+    nativePixelsMode: "原生像素模式",
+    stillFormat: "输出格式",
+    allowDuplicates: "保留重复映射帧",
+    allowDuplicatesHint: "默认去重并保持首次出现顺序",
+    clipStart: "起始位置",
+    clipEnd: "结束位置",
+    clipMode: "截取模式",
+    streamCopyMode: "Stream Copy（流复制）",
+    frameAccurateMode: "Frame Accurate（精确帧）",
+    container: "目标封装",
+    videoEncoder: "视频编码",
+    encoderAuto: "自动（匹配源编码）",
+    streamSelection: "流选择与策略",
+    referenceStreamLocked: "当前参考流",
+    streamRetain: "保留",
+    streamExclude: "排除",
+    streamSeparate: "独立导出",
+    outputDirectory: "输出目录",
+    noDefaultOutputDir: "尚未设置默认输出目录",
+    setDefaultDir: "设为默认目录",
+    validationLevel: "验证级别",
+    validationDefault: "默认验证",
+    validationDeep: "深度验证",
+    runPreflight: "执行导出预检",
+    preflightStale: "参数已变化，请重新预检。",
+    mappedFrameHint: (frame, time) => `映射至第 ${frame} 帧 (${time})`,
+    inclusiveCountHint: (first, last, count) => `预计范围：#${first} → #${last}，共 ${count} 帧（含首尾）`,
+  },
+  stillFormats: {
+    png: "PNG（默认）",
+    bmp: "BMP",
+    tiff: "TIFF",
+    jxl: "JPEG XL",
+    webp: "WebP（无损）",
+    ppm: "PPM",
+    pam: "PAM",
+    exr: "OpenEXR",
+    raw: "RAW（原始像素 + JSON）",
+  },
+  planCard: {
+    title: "导出计划与预检结果",
+    empty: "调整参数后，点击“执行导出预检”查看导出方案。",
+    statusReady: "预检通过",
+    statusNeedsConfirmation: "需确认差异",
+    statusBlocked: "无法导出",
+    requestedRange: "请求范围",
+    actualRange: "实际可行范围",
+    rangeEvidenceEstimated: "估计边界（执行时验证）",
+    rangeEvidenceVerified: "已验证边界",
+    framesCount: "帧",
+    remuxNoReencode: "仅重新封装 / 不重编码",
+    willReencodeBanner: "将重编码",
+    streamPlan: "逐流处理计划",
+    warnings: "提示与限制",
+    confirmationsTitle: "需要确认",
+    confirmationsHint: "确认以下变化后即可开始导出：",
+    filenamePreview: "输出命名预览",
+    sequenceNote: "{sequence} 将在导出时按全局序号自动填入",
+    expectedOutputs: "预计主输出数",
+    startExport: "开始导出",
+    confirmRemaining: (count) => `还有 ${count} 项待确认`,
+    staleReason: "参数已修改，请重新预检",
+    blockedReason: "请先调整上方不兼容设置",
+  },
+  streamActions: {
+    copy: "直接复制",
+    remux: "重新封装（不重编码）",
+    lossless_encode: "无损重编码",
+    lossy_encode: "有损重编码",
+    retime: "重定时",
+    separate: "独立导出",
+    exclude: "排除",
+    unsupported: "不支持",
+  },
+  tasks: {
+    title: "任务队列",
+    empty: "暂无导出任务",
+    progressUnknown: "总进度未知",
+    speed: "速度",
+    eta: "预计剩余",
+    cancelTask: "取消任务",
+    commitLocked: "正在写入，暂不可取消",
+    retryTask: "重新预检并重试",
+    viewLog: "日志与结果",
+    simulatedNotice: "模拟导出完成",
+    outputPaths: "输出路径",
+    globalNumbers: "全局序号",
+    validationLabel: "验证状态",
+    validationSimulated: "模拟验证",
+    copyLog: "复制诊断日志",
+  },
+  taskPhases: {
+    queued: "排队中",
+    preflight: "预检中",
+    awaiting_confirmation: "等待确认",
+    running: "处理中",
+    verifying: "验证中",
+    committing: "提交中",
+    succeeded: "模拟完成",
+    failed: "失败",
+    cancelled: "已取消",
+    interrupted: "已中断",
+  },
+  pathPicker: {
+    openFileTitle: "打开媒体文件",
+    selectDirTitle: "选择输出目录",
+    currentPath: "当前路径",
+    goUp: "上级目录",
+    go: "转到",
+    emptyDir: "此目录为空",
+    openSelectedFile: "打开文件",
+    selectCurrentDir: "选择当前目录",
+    directoryType: "文件夹",
+    fileType: "媒体文件",
+    keyboardHint: "↑/↓ 选择 | Enter 进入或打开 | Backspace 返回上级",
+  },
+  jumpDialog: {
+    title: "跳转到指定时间或帧",
+    modeFrame: "帧号（从 1 开始）",
+    modeTime: "相对时间（秒或 HH:MM:SS.mmm）",
+    inputLabel: "目标值",
+    placeholderFrame: "例如 3",
+    placeholderTime: "例如 0.250 或 00:00:00.250",
+    jumpAction: "跳转",
+  },
+  clipboardDialog: {
+    title: "复制当前帧到剪贴板",
+    body: "将当前帧以位图格式复制到剪贴板。",
+    conversionNote: "剪贴板会转为 RGB 位图（非原始像素数据），不生成文件且不占用导出序号。",
+    noSequenceNote: "",
+    confirmCopy: "确认复制",
+  },
+  settingsDialog: {
+    title: "设置",
+    tabGeneral: "常规与目录",
+    tabShortcuts: "快捷键",
+    tabStorage: "存储与缓存",
+    localeLabel: "界面语言",
+    precisionLabel: "时间显示精度",
+    defaultOutputDir: "固定默认输出目录",
+    defaultValidation: "默认验证级别",
+    shortcutAction: "操作",
+    shortcutKey: "按键绑定",
+    shortcutPressKey: "请按下按键…",
+    shortcutConflict: "存在快捷键冲突",
+    resetShortcuts: "恢复全部默认",
+    storageSimBanner: "演示模式下，清理仅作用于当前模拟会话。",
+    storageRootTitle: "程序数据目录",
+    storageBuckets: {
+      cache: "帧索引与预览缓存",
+      logs: "历史日志",
+      temp: "临时文件",
+      protectedData: "设置与导出序号（清理时保留）",
+    },
+    clearCacheBtn: "清理缓存",
+    clearCacheDone: "缓存已清理，设置与导出序号未受影响。",
+  },
+  aboutDialog: {
+    title: "关于 Frame Clipper",
+    purpose: "专注于按实际解码帧进行精确静帧提取与无损视频片段截取的开源桌面工具。",
+    developerLabel: "开发者",
+    licenseLabel: "开源许可证",
+    versionLabel: "软件版本",
+    compileWeekLabel: "编译周",
+    toolVersionLabel: "媒体工具版本",
+    mockBlankValue: "—",
+    viewLicense: "查看 GPLv3 许可证全文",
+    thirdPartyTitle: "前端主要依赖与字体声明",
+    copyDiagnostics: "复制诊断信息",
+  },
+  devSim: {
+    title: "模拟调试栏",
+    partialIndex: "部分索引模式",
+    finishIndex: "完成索引",
+    previewLatency: "预览延迟模拟",
+    reopenSource: "重新打开示例",
+    advanceTask: "推进一步",
+    forceFail: "模拟失败",
+    forceInterrupt: "模拟中断",
+    noActiveTask: "无进行中的任务",
+  },
+  shortcutNames: {
+    step_1: "1 帧档位",
+    step_2: "2 帧档位",
+    step_4: "4 帧档位",
+    step_8: "8 帧档位",
+    step_12: "12 帧档位",
+    step_24: "24 帧档位",
+    step_30: "30 帧档位",
+    step_prev: "向更早帧移动当前档位",
+    step_next: "向更晚帧移动当前档位",
+    play_pause: "播放 / 暂停",
+    jump_first: "跳转到首帧",
+    jump_last: "跳转到末帧",
+    mark_in: "设为视频起点",
+    mark_out: "设为视频终点",
+    jump_dialog: "输入时间或帧号跳转",
+    preflight: "发起导出预检",
+    open_file: "打开视频",
+    toggle_fullscreen: "全屏切换",
+  },
+  formatNotice(notice: Notice): LocalizedNotice {
+    const d = notice.details ?? {};
+    switch (notice.code) {
+      case "invalid_time":
+        return { title: "时间格式无效", description: "请输入十进制秒数（如 0.250）或 HH:MM:SS.fraction。" };
+      case "invalid_target":
+        return { title: "目标格式无效", description: "请输入有效的正整数帧号或时间格式。" };
+      case "frame_out_of_range":
+        return { title: "帧号超出范围", description: "请求的帧号不存在于当前视频流中。" };
+      case "time_out_of_range":
+        return { title: "时间超出范围", description: "请求的时间点不在视频有效播放区间内。" };
+      case "index_incomplete":
+        return {
+          title: "索引尚未完成",
+          description: `当前已索引至第 ${String(d.indexed_through ?? "?")} 帧，请稍候。`,
+        };
+      case "range_reversed":
+        return { title: "起止范围无效", description: "结束位置不能早于起始位置。" };
+      case "targets_required":
+        return { title: "请填写目标帧", description: "请至少输入一个有效的帧号或时间点。" };
+      case "source_changed":
+        return { title: "媒体已重新加载", description: "当前源已更新，请重新执行预检。" };
+      case "video_stream_required":
+        return { title: "请选择视频流", description: "当前所选流不是时序视频流。" };
+      case "task_not_found":
+        return { title: "任务不存在", description: "未找到指定的导出任务。" };
+      case "source_unavailable":
+        return { title: "无法打开文件", description: `模拟模式仅内置示例文件，无法打开：${String(d.path ?? "")}` };
+      case "directory_unavailable":
+        return { title: "无法访问目录", description: `无法读取目录内容：${String(d.directory ?? "")}` };
+      case "invalid_index_page":
+        return { title: "索引参数无效", description: "请求的帧索引范围无效。" };
+      case "plan_stale":
+        return { title: "预检结果已过期", description: "请重新执行预检以更新导出方案。" };
+      case "plan_blocked":
+        return { title: "暂无法导出", description: "请先调整上方不兼容的选项。" };
+      case "confirmation_required":
+        return { title: "请先确认变化", description: "勾选上方确认项后即可开始导出。" };
+      case "commit_in_progress":
+        return { title: "正在写入文件", description: "任务正在写入最终输出，暂不支持取消。" };
+      case "retry_unavailable":
+        return { title: "当前不可重试", description: "仅失败、已取消或中断的任务可重试。" };
+      case "settings_stale":
+        return { title: "设置已同步", description: "已刷新最新设置。" };
+      case "fixture_export_failed":
+        return { title: "模拟导出失败", description: "已按模拟调试指令触发失败状态。" };
+      case "duplicates_removed":
+        return {
+          title: "已自动去除重复帧",
+          description: `共输入 ${String(d.requested ?? "?")} 个目标，去重后导出 ${String(d.retained ?? "?")} 帧。`,
+        };
+      case "pixel_conversion":
+        return {
+          title: "像素格式转换",
+          description: `将转换为 ${String(d.to ?? "?")}（源格式 ${String(d.from ?? "?")}）。`,
+        };
+      case "format_unsupported":
+        return {
+          title: "当前组合暂不支持",
+          description: `模拟模式下暂不支持 ${String(d.mode ?? "?")} + ${String(d.format ?? "?")}（支持 RAW 与 PNG）。`,
+        };
+      case "range_changed":
+        return {
+          title: "起点已调整以保持流复制",
+          description: `将从第 ${String(d.actual_first ?? "?")} 帧开始（原请求第 ${String(d.requested_first ?? "?")} 帧）。`,
+        };
+      case "will_reencode":
+        return {
+          title: "将重编码",
+          description: `视频流 #${String(d.stream_index ?? "?")} 将按无损模式重新编码以精确匹配起止帧。`,
+        };
+      case "stream_excluded":
+        return {
+          title: "将排除媒体流",
+          description: `流 #${String(d.stream_index ?? "?")} 不会写入输出文件。`,
+        };
+      case "stream_incompatible":
+        return {
+          title: "流与目标容器不兼容",
+          description: `流 #${String(d.stream_index ?? "?")} 无法封装到 ${String(d.container ?? "?")}，可选择独立导出字幕、排除或更换容器。`,
+        };
+      case "output_directory_required":
+        return { title: "请选择输出目录", description: "设置输出目录后即可执行预检。" };
+      case "frame_format_changed":
+        return {
+          title: "画面格式发生变化",
+          description: "目标帧之前的分辨率或像素格式发生变化，暂无法直接生成该帧预览。",
+        };
+      case "raw_layout_unsupported":
+        return {
+          title: "暂不支持该原始像素布局",
+          description: "当前源视频的像素格式尚未通过 RAW 原生导出验证，可切换为无损图像模式。",
+        };
+      case "preview_cancelled":
+        return { title: "预览请求已取消", description: "已切换至新的目标帧。" };
+      case "rpc_timeout":
+        return { title: "后端响应超时", description: "媒体服务未在预期时间内响应，请重试。" };
+      case "host_unavailable":
+        return { title: "媒体服务已停止", description: "请重新启动 Frame Clipper。" };
+      case "export_unavailable":
+        return { title: "导出暂不可用", description: "此开发版本支持打开媒体、逐帧定位和预览。" };
+      case "directory_too_large":
+        return { title: "目录中的项目过多", description: "请选择较小的目录，或输入媒体文件的完整路径。" };
+      default:
+        return { title: notice.code, description: JSON.stringify(d) };
+    }
+  },
+};

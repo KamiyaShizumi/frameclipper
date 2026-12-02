@@ -1,0 +1,19 @@
+{
+  "candidate": "A01",
+  "approved_on": "2026-11-29",
+  "source": "../originals/A01.png",
+  "source_sha256": "81f0ab5d26b0bded95f5e5a790574af31828c3a8c099d67135a98f29f587648f",
+  "ico_sizes": [
+    16,
+    24,
+    32,
+    48,
+    64,
+    128,
+    256
+  ],
+  "files": {
+    "frame-clipper.png": "81f0ab5d26b0bded95f5e5a790574af31828c3a8c099d67135a98f29f587648f",
+    "frame-clipper.ico": "6a6ae170e0e7c554c32df8168ca1d19ed6c3fea2feaf6c9b68574152116698f1"
+  }
+}

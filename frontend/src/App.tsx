@@ -1,0 +1,1041 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createMockTransport, type MockTransport } from "@mock";
+import { AboutDialog } from "./components/AboutDialog.tsx";
+import { ClipboardDialog } from "./components/ClipboardDialog.tsx";
+import { DevSimBar } from "./components/DevSimBar.tsx";
+import { ExportPanel, type ExportFormState } from "./components/ExportPanel.tsx";
+import { ExportPlanCard } from "./components/ExportPlanCard.tsx";
+import { FrameTimeline } from "./components/FrameTimeline.tsx";
+import { JumpToDialog } from "./components/JumpToDialog.tsx";
+import { MediaSummaryBar } from "./components/MediaSummaryBar.tsx";
+import { PathPickerDialog } from "./components/PathPickerDialog.tsx";
+import { PreviewViewport } from "./components/PreviewViewport.tsx";
+import { SettingsDialog } from "./components/SettingsDialog.tsx";
+import { TaskLogDialog } from "./components/TaskLogDialog.tsx";
+import { TaskQueuePanel } from "./components/TaskQueuePanel.tsx";
+import { TopBar } from "./components/TopBar.tsx";
+import { TransportDeck } from "./components/TransportDeck.tsx";
+import type {
+  CancelPreviewRequest,
+  DesktopFrontendTransport,
+  ExportPlan,
+  ExportRequest,
+  FrameAddress,
+  IndexPage,
+  Locale,
+  MediaSource,
+  Notice,
+  PreviewGuard,
+  PreviewHandleResolver,
+  PreviewResult,
+  Settings,
+  StepGear,
+  TaskRecord,
+} from "./core/contract.ts";
+import { DEFAULT_INDEX_PAGE_SIZE, isFrameLoadedInPage, pageStartForFrame } from "./core/indexStore.ts";
+import { GEAR_SHORTCUT_MAP, isEditableOrComposing, matchShortcutAction, resolveShortcuts } from "./core/shortcuts.ts";
+import {
+  defaultPreviewHandleResolver,
+  mergeTaskSnapshot,
+  resolvePreviewImageUrl,
+  shouldAcceptPreview,
+} from "./core/state.ts";
+import { loadSplitRatio, loadTimelineView, saveSplitRatio } from "./core/storage.ts";
+import { expandIntervalTargets, parseAddressToken, parseBatchTargets } from "./core/time.ts";
+import { I18nContext, getDictionary } from "./i18n/index.tsx";
+
+const INITIAL_SETTINGS: Settings = {
+  revision: 1,
+  locale: "zh-CN",
+  output_directory: null,
+  precision: "ms",
+  validation: "default",
+  shortcuts: {},
+};
+
+function initialForm(defaultValidation: "default" | "deep"): ExportFormState {
+  return {
+    kind: "still",
+    targetMode: "single",
+    addressKind: "frame",
+    singleTarget: "1",
+    batchTargets: "1, 0.100, 2",
+    intervalStart: "1",
+    intervalEnd: "4",
+    intervalStep: "1",
+    stillMode: "lossless_image",
+    stillFormat: "png",
+    allowDuplicates: false,
+    clipMode: "stream_copy",
+    clipStart: "2",
+    clipEnd: "4",
+    container: "mkv",
+    encoder: null,
+    streamSelections: {},
+    outputDirOverride: null,
+    validation: defaultValidation,
+  };
+}
+
+export interface AppProps {
+  transport?: DesktopFrontendTransport;
+  mockHandle?: MockTransport | null;
+  previewHandleResolver?: PreviewHandleResolver;
+  indexPageSize?: number;
+  ownsTransport?: boolean;
+}
+
+export function App({
+  transport: injectedTransport,
+  mockHandle: injectedMock,
+  previewHandleResolver = defaultPreviewHandleResolver,
+  indexPageSize = DEFAULT_INDEX_PAGE_SIZE,
+  ownsTransport = false,
+}: AppProps) {
+  const latencyRef = useRef(0);
+  const [partialIndexSim, setPartialIndexSim] = useState(false);
+
+  const defaultMockRef = useRef<MockTransport | null>(null);
+  if (!injectedTransport && !defaultMockRef.current) {
+    defaultMockRef.current = createMockTransport({
+      partialIndex: false,
+      delayPreview: async () => {
+        if (latencyRef.current > 0) {
+          await new Promise((r) => setTimeout(r, latencyRef.current));
+        }
+      },
+    });
+  }
+
+  const [transport, setTransport] = useState<DesktopFrontendTransport>(
+    () => injectedTransport ?? defaultMockRef.current!,
+  );
+  const mockControl: MockTransport | null =
+    injectedMock !== undefined
+      ? injectedMock
+      : transport.mode === "mock"
+        ? (transport as MockTransport)
+        : null;
+
+  const [settings, setSettings] = useState<Settings>(INITIAL_SETTINGS);
+  const t = useMemo(() => getDictionary(settings.locale), [settings.locale]);
+
+  const [media, setMedia] = useState<MediaSource | null>(null);
+  const [activeStreamIndex, setActiveStreamIndex] = useState<number | null>(null);
+  const [indexPage, setIndexPage] = useState<IndexPage | null>(null);
+  const [preview, setPreview] = useState<PreviewResult | null>(null);
+  const [previewQuality, setPreviewQuality] = useState<"fit" | "original">("fit");
+  const [previewAudioStream, setPreviewAudioStream] = useState<string>("");
+  const [previewSubtitles, setPreviewSubtitles] = useState(false);
+  const [statusWarning, setStatusWarning] = useState<string | null>(null);
+
+  const [stepGear, setStepGear] = useState<StepGear>(1);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [timelineZoom, setTimelineZoom] = useState(1);
+
+  const [form, setForm] = useState<ExportFormState>(() => initialForm("default"));
+  const [plan, setPlan] = useState<ExportPlan | null>(null);
+  const [planStale, setPlanStale] = useState(false);
+  const [acceptedConfirmations, setAcceptedConfirmations] = useState<Record<string, boolean>>({});
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const [tasks, setTasks] = useState<Record<string, TaskRecord>>({});
+  const [splitRatio, setSplitRatio] = useState(() => loadSplitRatio());
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Dialogs
+  const [pickerState, setPickerState] = useState<{
+    open: boolean;
+    mode: "open_file" | "select_directory";
+    target: "open_media" | "export_override" | "settings_default";
+  }>({ open: false, mode: "open_file", target: "open_media" });
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [clipboardOpen, setClipboardOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
+  const [devSimOpen, setDevSimOpen] = useState(false);
+  const [previewLatencyMs, setPreviewLatencyMs] = useState(0);
+
+  const previewGuardRef = useRef<PreviewGuard | null>(null);
+  const inFlightPreviewRef = useRef<CancelPreviewRequest | null>(null);
+  const activeLocalHandleRef = useRef<string | null>(null);
+  const reqSeqRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const cancelInFlightPreview = useCallback(() => {
+    const pending = inFlightPreviewRef.current;
+    if (pending) {
+      inFlightPreviewRef.current = null;
+      transport.cancelPreview?.(pending);
+    }
+  }, [transport]);
+
+  const releaseActiveLocalHandle = useCallback(() => {
+    const current = activeLocalHandleRef.current;
+    if (current) {
+      previewHandleResolver.release?.(current);
+      activeLocalHandleRef.current = null;
+    }
+  }, [previewHandleResolver]);
+
+  useEffect(() => {
+    return () => {
+      cancelInFlightPreview();
+      releaseActiveLocalHandle();
+      if (ownsTransport) {
+        transport.dispose?.();
+      }
+    };
+  }, [cancelInFlightPreview, ownsTransport, releaseActiveLocalHandle, transport]);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2600);
+  }, []);
+
+  const formatErrorNotice = useCallback(
+    (err: unknown): string => {
+      const n = err as Partial<Notice>;
+      if (n && typeof n.code === "string") {
+        const loc = t.formatNotice({ code: n.code, details: n.details ?? {} });
+        return `${loc.title}: ${loc.description}`;
+      }
+      return err instanceof Error ? err.message : String(err);
+    },
+    [t],
+  );
+
+  // Initial settings + task subscription
+  useEffect(() => {
+    let active = true;
+    void transport.getSettings().then((s) => {
+      if (active) {
+        setSettings(s);
+        setForm((prev) => ({ ...prev, validation: s.validation }));
+      }
+    });
+    const unsubscribe = transport.subscribeToTasks((snapshot) => {
+      setTasks((prev) => mergeTaskSnapshot(prev, snapshot));
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [transport]);
+
+  const patchSettingsSafe = useCallback(
+    async (patch: Partial<Omit<Settings, "revision">>) => {
+      try {
+        const updated = await transport.patchSettings(settings.revision, patch);
+        setSettings(updated);
+      } catch (err) {
+        const n = err as Partial<Notice>;
+        if (n?.code === "settings_stale") {
+          const latest = await transport.getSettings();
+          const updated = await transport.patchSettings(latest.revision, patch);
+          setSettings(updated);
+        }
+      }
+    },
+    [settings.revision, transport],
+  );
+
+  const requestFramePreview = useCallback(
+    async (
+      source: MediaSource,
+      streamIndex: number,
+      target: FrameAddress,
+      quality: "fit" | "original",
+    ): Promise<string | null> => {
+      cancelInFlightPreview();
+      const request_id = `req-${++reqSeqRef.current}`;
+      const guard: PreviewGuard = {
+        request_id,
+        source_id: source.source.source_id,
+        revision: source.source.revision,
+        stream_index: streamIndex,
+      };
+      previewGuardRef.current = guard;
+      inFlightPreviewRef.current = {
+        request_id,
+        source: source.source,
+        stream_index: streamIndex,
+      };
+      setStatusWarning(null);
+      try {
+        const result = await transport.requestPreview({
+          source: source.source,
+          stream_index: streamIndex,
+          request_id,
+          target,
+          quality,
+        });
+        if (inFlightPreviewRef.current?.request_id === request_id) {
+          inFlightPreviewRef.current = null;
+        }
+        if (!shouldAcceptPreview(previewGuardRef.current, result)) {
+          if (result.image?.kind === "local_handle") {
+            previewHandleResolver.release?.(result.image.handle);
+          }
+          return null;
+        }
+        const nextHandle = result.image?.kind === "local_handle" ? result.image.handle : null;
+        if (activeLocalHandleRef.current && activeLocalHandleRef.current !== nextHandle) {
+          previewHandleResolver.release?.(activeLocalHandleRef.current);
+        }
+        activeLocalHandleRef.current = nextHandle;
+        setPreview(result);
+        return null;
+      } catch (err) {
+        if (inFlightPreviewRef.current?.request_id === request_id) {
+          inFlightPreviewRef.current = null;
+        }
+        const code = (err as Partial<Notice>)?.code;
+        if (code === "preview_cancelled") {
+          return null;
+        }
+        const msg = formatErrorNotice(err);
+        if (previewGuardRef.current?.request_id === request_id) {
+          setStatusWarning(msg);
+        }
+        return msg;
+      }
+    },
+    [cancelInFlightPreview, formatErrorNotice, previewHandleResolver, transport],
+  );
+
+  const loadIndexPage = useCallback(
+    async (source: MediaSource, streamIndex: number, first: number) => {
+      const page = await transport.getIndex({
+        source: source.source,
+        stream_index: streamIndex,
+        first,
+        limit: indexPageSize,
+      });
+      setIndexPage(page);
+      return page;
+    },
+    [indexPageSize, transport],
+  );
+
+  const ensureFramePageLoaded = useCallback(
+    async (source: MediaSource, streamIndex: number, frameNumber: number, current: IndexPage | null) => {
+      if (isFrameLoadedInPage(current, frameNumber)) return current;
+      const first = pageStartForFrame(frameNumber, indexPageSize);
+      return loadIndexPage(source, streamIndex, first);
+    },
+    [indexPageSize, loadIndexPage],
+  );
+
+  const loadStreamIndexAndFirstFrame = useCallback(
+    async (source: MediaSource, streamIndex: number, quality: "fit" | "original") => {
+      await loadIndexPage(source, streamIndex, 1);
+      setIsPlaying(false);
+      await requestFramePreview(source, streamIndex, { kind: "frame", number: 1 }, quality);
+    },
+    [loadIndexPage, requestFramePreview],
+  );
+
+  const handleOpenMedia = useCallback(
+    async (path: string) => {
+      setStatusWarning(null);
+      setPreflightError(null);
+      setExportError(null);
+      try {
+        const opened = await transport.openMedia(path);
+        const firstVideo = opened.streams.find((s) => s.kind === "video");
+        const firstAudio = opened.streams.find((s) => s.kind === "audio");
+        setMedia(opened);
+        setPreviewAudioStream(firstAudio ? String(firstAudio.index) : "");
+        setTimelineZoom(loadTimelineView(opened).zoom);
+        if (plan) setPlanStale(true);
+        if (firstVideo) {
+          setActiveStreamIndex(firstVideo.index);
+          await loadStreamIndexAndFirstFrame(opened, firstVideo.index, previewQuality);
+        } else {
+          releaseActiveLocalHandle();
+          setActiveStreamIndex(null);
+          setIndexPage(null);
+          setPreview(null);
+        }
+      } catch (err) {
+        setStatusWarning(formatErrorNotice(err));
+      }
+    },
+    [formatErrorNotice, loadStreamIndexAndFirstFrame, plan, previewQuality, transport],
+  );
+
+  const handleSelectVideoStream = useCallback(
+    async (streamIndex: number) => {
+      if (!media) return;
+      setActiveStreamIndex(streamIndex);
+      setPlanStale(true);
+      await loadStreamIndexAndFirstFrame(media, streamIndex, previewQuality);
+      showToast(t.toasts.streamSwitched(streamIndex));
+    },
+    [loadStreamIndexAndFirstFrame, media, previewQuality, showToast, t.toasts],
+  );
+
+  const currentFrameNumber = preview?.frame.number ?? null;
+
+  const handleStep = useCallback(
+    async (delta: number) => {
+      if (!media || activeStreamIndex === null || !indexPage || currentFrameNumber === null) return;
+      setIsPlaying(false);
+      const maxFrame = indexPage.indexed_through;
+      const targetNum = Math.max(1, Math.min(maxFrame, currentFrameNumber + delta));
+      await ensureFramePageLoaded(media, activeStreamIndex, targetNum, indexPage);
+      await requestFramePreview(media, activeStreamIndex, { kind: "frame", number: targetNum }, previewQuality);
+    },
+    [activeStreamIndex, currentFrameNumber, ensureFramePageLoaded, indexPage, media, previewQuality, requestFramePreview],
+  );
+
+  const handleJumpFirst = useCallback(async () => {
+    if (!media || activeStreamIndex === null) return;
+    setIsPlaying(false);
+    await ensureFramePageLoaded(media, activeStreamIndex, 1, indexPage);
+    await requestFramePreview(media, activeStreamIndex, { kind: "frame", number: 1 }, previewQuality);
+  }, [activeStreamIndex, ensureFramePageLoaded, indexPage, media, previewQuality, requestFramePreview]);
+
+  const handleJumpLast = useCallback(async () => {
+    if (!media || activeStreamIndex === null || !indexPage) return;
+    setIsPlaying(false);
+    if (indexPage.status === "partial" || indexPage.frame_count === null) {
+      setStatusWarning(
+        formatErrorNotice({ code: "index_incomplete", details: { indexed_through: indexPage.indexed_through } }),
+      );
+      return;
+    }
+    await ensureFramePageLoaded(media, activeStreamIndex, indexPage.frame_count, indexPage);
+    await requestFramePreview(
+      media,
+      activeStreamIndex,
+      { kind: "frame", number: indexPage.frame_count },
+      previewQuality,
+    );
+  }, [activeStreamIndex, ensureFramePageLoaded, formatErrorNotice, indexPage, media, previewQuality, requestFramePreview]);
+
+  // Playback loop (steps through indexed frames using their duration)
+  useEffect(() => {
+    if (!isPlaying || !media || activeStreamIndex === null || !indexPage || currentFrameNumber === null) {
+      return;
+    }
+    if (currentFrameNumber >= indexPage.indexed_through) {
+      setIsPlaying(false);
+      return;
+    }
+    const nextFrame = currentFrameNumber + 1;
+    const timer = window.setTimeout(() => {
+      void ensureFramePageLoaded(media, activeStreamIndex, nextFrame, indexPage).then(() =>
+        requestFramePreview(media, activeStreamIndex, { kind: "frame", number: nextFrame }, previewQuality),
+      );
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [activeStreamIndex, currentFrameNumber, ensureFramePageLoaded, indexPage, isPlaying, media, previewQuality, requestFramePreview]);
+
+  const handleRunPreflight = useCallback(async () => {
+    if (!media || activeStreamIndex === null) return;
+    setPreflightError(null);
+    setExportError(null);
+
+    try {
+      let request: ExportRequest;
+      const base = {
+        source: media.source,
+        stream_index: activeStreamIndex,
+        output_directory: form.outputDirOverride ?? settings.output_directory,
+        validation: form.validation,
+      };
+
+      if (form.kind === "still") {
+        let targets: FrameAddress[] = [];
+        if (form.targetMode === "single") {
+          const parsed = parseAddressToken(form.singleTarget, form.addressKind);
+          if (!parsed.address) {
+            setPreflightError(formatErrorNotice({ code: parsed.errorCode ?? "invalid_target", details: {} }));
+            return;
+          }
+          targets = [parsed.address];
+        } else if (form.targetMode === "batch") {
+          const parsed = parseBatchTargets(form.batchTargets, form.addressKind);
+          if (parsed.errorCode) {
+            setPreflightError(formatErrorNotice({ code: parsed.errorCode, details: {} }));
+            return;
+          }
+          targets = parsed.targets;
+        } else {
+          const expanded = expandIntervalTargets(
+            form.intervalStart,
+            form.intervalEnd,
+            form.addressKind,
+            form.intervalStep,
+            indexPage,
+          );
+          if (expanded.errorCode) {
+            setPreflightError(formatErrorNotice({ code: expanded.errorCode, details: {} }));
+            return;
+          }
+          targets = expanded.targets;
+        }
+        request = {
+          ...base,
+          kind: "still",
+          mode: form.stillMode,
+          format: form.stillFormat,
+          targets,
+          allow_duplicates: form.allowDuplicates,
+        };
+      } else {
+        const firstParsed = parseAddressToken(form.clipStart, form.addressKind);
+        const lastParsed = parseAddressToken(form.clipEnd, form.addressKind);
+        if (!firstParsed.address) {
+          setPreflightError(formatErrorNotice({ code: firstParsed.errorCode ?? "invalid_target", details: {} }));
+          return;
+        }
+        if (!lastParsed.address) {
+          setPreflightError(formatErrorNotice({ code: lastParsed.errorCode ?? "invalid_target", details: {} }));
+          return;
+        }
+        const selections = Object.entries(form.streamSelections).map(([idx, action]) => ({
+          stream_index: Number(idx),
+          action,
+        }));
+        request = {
+          ...base,
+          kind: "clip",
+          mode: form.clipMode,
+          container: form.container,
+          encoder: form.encoder,
+          first: firstParsed.address,
+          last: lastParsed.address,
+          streams: selections,
+        };
+      }
+
+      const nextPlan = await transport.planExport(request);
+      setPlan(nextPlan);
+      setPlanStale(false);
+      setAcceptedConfirmations({});
+    } catch (err) {
+      setPreflightError(formatErrorNotice(err));
+    }
+  }, [activeStreamIndex, form, formatErrorNotice, indexPage, media, settings.output_directory, transport]);
+
+  const handleStartExport = useCallback(async () => {
+    if (!plan) return;
+    setExportError(null);
+    try {
+      const acceptedIds = plan.confirmations
+        .filter((c) => acceptedConfirmations[c.confirmation_id])
+        .map((c) => c.confirmation_id);
+      const snapshot = await transport.startExport({
+        plan_id: plan.plan_id,
+        revision: plan.revision,
+        accepted_confirmation_ids: acceptedIds,
+      });
+      setTasks((prev) => {
+        const merged = mergeTaskSnapshot(prev, snapshot);
+        if (merged[snapshot.task_id]) {
+          merged[snapshot.task_id] = {
+            ...merged[snapshot.task_id],
+            plan,
+            sourcePath: media?.identity.path ?? null,
+          };
+        }
+        return merged;
+      });
+      showToast(t.toasts.taskStarted(snapshot.task_id));
+    } catch (err) {
+      setExportError(formatErrorNotice(err));
+    }
+  }, [acceptedConfirmations, formatErrorNotice, media?.identity.path, plan, showToast, t.toasts, transport]);
+
+  const handleRetryTask = useCallback(
+    async (taskId: string) => {
+      try {
+        const nextPlan = await transport.retryTask(taskId);
+        setPlan(nextPlan);
+        setPlanStale(false);
+        setAcceptedConfirmations({});
+        setExportError(null);
+      } catch (err) {
+        setExportError(formatErrorNotice(err));
+      }
+    },
+    [formatErrorNotice, transport],
+  );
+
+  // Global Keyboard Shortcuts (SPEC §3.3)
+  const bindings = useMemo(() => resolveShortcuts(settings.shortcuts), [settings.shortcuts]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isEditableOrComposing(event)) return;
+      if (pickerState.open || jumpOpen || settingsOpen || aboutOpen || clipboardOpen || inspectedTaskId) {
+        return;
+      }
+
+      const action = matchShortcutAction(event, bindings);
+      if (!action) return;
+      event.preventDefault();
+
+      switch (action) {
+        case "step_1":
+        case "step_2":
+        case "step_4":
+        case "step_8":
+        case "step_12":
+        case "step_24":
+        case "step_30": {
+          const gear = (Object.entries(GEAR_SHORTCUT_MAP).find(([, act]) => act === action)?.[0] ?? "1");
+          setStepGear(Number(gear) as StepGear);
+          break;
+        }
+        case "step_prev":
+          void handleStep(-stepGear);
+          break;
+        case "step_next":
+          void handleStep(stepGear);
+          break;
+        case "play_pause":
+          setIsPlaying((p) => !p);
+          break;
+        case "jump_first":
+          void handleJumpFirst();
+          break;
+        case "jump_last":
+          void handleJumpLast();
+          break;
+        case "mark_in":
+          if (currentFrameNumber !== null) {
+            setForm((prev) => ({
+              ...prev,
+              kind: "clip",
+              addressKind: "frame",
+              clipStart: String(currentFrameNumber),
+            }));
+            if (plan) setPlanStale(true);
+            showToast(t.toasts.markedIn(currentFrameNumber));
+          }
+          break;
+        case "mark_out":
+          if (currentFrameNumber !== null) {
+            setForm((prev) => ({
+              ...prev,
+              kind: "clip",
+              addressKind: "frame",
+              clipEnd: String(currentFrameNumber),
+            }));
+            if (plan) setPlanStale(true);
+            showToast(t.toasts.markedOut(currentFrameNumber));
+          }
+          break;
+        case "jump_dialog":
+          if (media) setJumpOpen(true);
+          break;
+        case "preflight":
+          if (media) void handleRunPreflight();
+          break;
+        case "open_file":
+          setPickerState({ open: true, mode: "open_file", target: "open_media" });
+          break;
+        case "toggle_fullscreen":
+          setIsFullscreen((f) => !f);
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    aboutOpen,
+    bindings,
+    clipboardOpen,
+    currentFrameNumber,
+    handleJumpFirst,
+    handleJumpLast,
+    handleRunPreflight,
+    handleStep,
+    inspectedTaskId,
+    jumpOpen,
+    media,
+    pickerState.open,
+    plan,
+    settingsOpen,
+    showToast,
+    stepGear,
+    t.toasts,
+  ]);
+
+  const clipInFrame = useMemo(() => {
+    const parsed = parseAddressToken(form.clipStart, form.addressKind);
+    return parsed.address?.kind === "frame" ? parsed.address.number : null;
+  }, [form.addressKind, form.clipStart]);
+
+  const clipOutFrame = useMemo(() => {
+    const parsed = parseAddressToken(form.clipEnd, form.addressKind);
+    return parsed.address?.kind === "frame" ? parsed.address.number : null;
+  }, [form.addressKind, form.clipEnd]);
+
+  const taskList = useMemo(
+    () =>
+      Object.values(tasks).sort(
+        (a, b) => b.createdAtIso.localeCompare(a.createdAtIso) || b.snapshot.task_id.localeCompare(a.snapshot.task_id),
+      ),
+    [tasks],
+  );
+
+  const latestActiveTask = useMemo(
+    () => taskList.find((r) => !["succeeded", "failed", "cancelled", "interrupted"].includes(r.snapshot.phase)) ?? null,
+    [taskList],
+  );
+
+  const inspectedTask = inspectedTaskId ? (tasks[inspectedTaskId] ?? null) : null;
+  const filename = media ? (media.identity.path.split(/[\\/]/).at(-1) ?? media.identity.path) : null;
+
+  return (
+    <I18nContext.Provider value={{ locale: settings.locale, t }}>
+      <div className="fc-shell">
+        <TopBar
+          mode={transport.mode}
+          filename={filename}
+          devSimOpen={devSimOpen}
+          onToggleDevSim={() => setDevSimOpen((v) => !v)}
+          onOpenMedia={() => setPickerState({ open: true, mode: "open_file", target: "open_media" })}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenAbout={() => setAboutOpen(true)}
+          onToggleLocale={(next: Locale) => void patchSettingsSafe({ locale: next })}
+        />
+
+        <main className="fc-workspace">
+          <div
+            id="fc-media-panel"
+            className="fc-panel fc-panel--left"
+            style={{ width: isFullscreen ? "100%" : `${Math.round(splitRatio * 100)}%` }}
+          >
+            <MediaSummaryBar
+              media={media}
+              activeVideoStreamIndex={activeStreamIndex}
+              onSelectVideoStream={(idx) => void handleSelectVideoStream(idx)}
+            />
+
+            <PreviewViewport
+              media={media}
+              preview={preview}
+              previewImageUrl={resolvePreviewImageUrl(preview?.image ?? null, previewHandleResolver)}
+              quality={previewQuality}
+              onChangeQuality={(q) => {
+                setPreviewQuality(q);
+                if (media && activeStreamIndex !== null && currentFrameNumber !== null) {
+                  void requestFramePreview(media, activeStreamIndex, { kind: "frame", number: currentFrameNumber }, q);
+                }
+              }}
+              previewAudioStream={previewAudioStream}
+              onChangePreviewAudio={setPreviewAudioStream}
+              previewSubtitles={previewSubtitles}
+              onChangePreviewSubtitles={setPreviewSubtitles}
+              isFullscreen={isFullscreen}
+              onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+              onOpenMedia={() => setPickerState({ open: true, mode: "open_file", target: "open_media" })}
+              onCopyFrame={() => setClipboardOpen(true)}
+              onDropFilePath={(path) => {
+                if (transport.mode === "mock" && path !== "C:\\FrameClipperFixtures\\Theater.mkv") {
+                  setStatusWarning(t.dropNotFixture);
+                } else {
+                  void handleOpenMedia(path);
+                }
+              }}
+              statusWarning={statusWarning}
+            />
+
+            <TransportDeck
+              index={indexPage}
+              currentFrame={preview?.frame ?? null}
+              stepGear={stepGear}
+              onSelectGear={setStepGear}
+              precision={settings.precision}
+              onChangePrecision={(p) => void patchSettingsSafe({ precision: p })}
+              isPlaying={isPlaying}
+              onTogglePlay={() => setIsPlaying((p) => !p)}
+              onStep={(d) => void handleStep(d)}
+              onJumpFirst={() => void handleJumpFirst()}
+              onJumpLast={() => void handleJumpLast()}
+              onMarkIn={() => {
+                if (currentFrameNumber === null) return;
+                setForm((prev) => ({
+                  ...prev,
+                  kind: "clip",
+                  addressKind: "frame",
+                  clipStart: String(currentFrameNumber),
+                }));
+                if (plan) setPlanStale(true);
+                showToast(t.toasts.markedIn(currentFrameNumber));
+              }}
+              onMarkOut={() => {
+                if (currentFrameNumber === null) return;
+                setForm((prev) => ({
+                  ...prev,
+                  kind: "clip",
+                  addressKind: "frame",
+                  clipEnd: String(currentFrameNumber),
+                }));
+                if (plan) setPlanStale(true);
+                showToast(t.toasts.markedOut(currentFrameNumber));
+              }}
+              onOpenJumpDialog={() => setJumpOpen(true)}
+            />
+
+            <FrameTimeline
+              media={media}
+              index={indexPage}
+              pageSize={indexPageSize}
+              currentFrameNumber={currentFrameNumber}
+              clipInFrame={form.kind === "clip" ? clipInFrame : null}
+              clipOutFrame={form.kind === "clip" ? clipOutFrame : null}
+              zoom={timelineZoom}
+              onChangeZoom={setTimelineZoom}
+              onSeekFrame={(frameNum) => {
+                if (media && activeStreamIndex !== null) {
+                  setIsPlaying(false);
+                  void requestFramePreview(media, activeStreamIndex, { kind: "frame", number: frameNum }, previewQuality);
+                }
+              }}
+              onNavigateIndexPage={(firstFrame) => {
+                if (media && activeStreamIndex !== null) {
+                  void loadIndexPage(media, activeStreamIndex, firstFrame);
+                }
+              }}
+            />
+          </div>
+
+          {!isFullscreen && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={t.panelResize}
+                aria-controls="fc-media-panel"
+                aria-valuemin={38}
+                aria-valuemax={75}
+                aria-valuenow={Math.round(splitRatio * 100)}
+                tabIndex={0}
+                className="fc-splitter"
+                onKeyDown={(e) => {
+                  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const next = Math.min(0.75, Math.max(0.38, splitRatio + (e.key === "ArrowLeft" ? -0.025 : 0.025)));
+                  setSplitRatio(next);
+                  saveSplitRatio(next);
+                }}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  const startX = e.clientX;
+                  const startRatio = splitRatio;
+                  let nextRatio = startRatio;
+                  const onMove = (moveEvent: MouseEvent) => {
+                    const delta = (moveEvent.clientX - startX) / Math.max(600, window.innerWidth);
+                    nextRatio = Math.min(0.75, Math.max(0.38, startRatio + delta));
+                    setSplitRatio(nextRatio);
+                  };
+                  const onUp = () => {
+                    window.removeEventListener("mousemove", onMove);
+                    window.removeEventListener("mouseup", onUp);
+                    saveSplitRatio(nextRatio);
+                  };
+                  window.addEventListener("mousemove", onMove);
+                  window.addEventListener("mouseup", onUp);
+                }}
+              />
+
+              <div
+                className="fc-panel fc-panel--right"
+                style={{ width: `${Math.round((1 - splitRatio) * 100)}%` }}
+              >
+                <ExportPanel
+                  media={media}
+                  index={indexPage}
+                  precision={settings.precision}
+                  activeVideoStreamIndex={activeStreamIndex}
+                  currentFrameNumber={currentFrameNumber}
+                  defaultOutputDirectory={settings.output_directory}
+                  form={form}
+                  onChangeForm={(patch) => {
+                    setForm((prev) => ({ ...prev, ...patch }));
+                    if (plan) setPlanStale(true);
+                  }}
+                  onFillCurrentSingle={() => {
+                    if (currentFrameNumber !== null) {
+                      setForm((prev) => ({ ...prev, addressKind: "frame", singleTarget: String(currentFrameNumber) }));
+                      if (plan) setPlanStale(true);
+                    }
+                  }}
+                  onFillCurrentClipStart={() => {
+                    if (currentFrameNumber !== null) {
+                      setForm((prev) => ({ ...prev, addressKind: "frame", clipStart: String(currentFrameNumber) }));
+                      if (plan) setPlanStale(true);
+                      showToast(t.toasts.markedIn(currentFrameNumber));
+                    }
+                  }}
+                  onFillCurrentClipEnd={() => {
+                    if (currentFrameNumber !== null) {
+                      setForm((prev) => ({ ...prev, addressKind: "frame", clipEnd: String(currentFrameNumber) }));
+                      if (plan) setPlanStale(true);
+                      showToast(t.toasts.markedOut(currentFrameNumber));
+                    }
+                  }}
+                  onBrowseOutputDir={(asDefault) =>
+                    setPickerState({
+                      open: true,
+                      mode: "select_directory",
+                      target: asDefault ? "settings_default" : "export_override",
+                    })
+                  }
+                  onRunPreflight={() => void handleRunPreflight()}
+                  preflightError={preflightError}
+                  planStale={planStale}
+                />
+
+                <ExportPlanCard
+                  plan={plan}
+                  index={indexPage}
+                  precision={settings.precision}
+                  stale={planStale}
+                  acceptedConfirmations={acceptedConfirmations}
+                  onToggleConfirmation={(id, checked) =>
+                    setAcceptedConfirmations((prev) => ({ ...prev, [id]: checked }))
+                  }
+                  onStartExport={() => void handleStartExport()}
+                  exportError={exportError}
+                />
+
+                <TaskQueuePanel
+                  tasks={taskList}
+                  onCancelTask={(id) =>
+                    void transport
+                      .cancelTask(id)
+                      .then(() => showToast(t.toasts.taskCancelled(id)))
+                      .catch((e) => setExportError(formatErrorNotice(e)))
+                  }
+                  onRetryTask={(id) => void handleRetryTask(id)}
+                  onInspectTask={(task) => setInspectedTaskId(task.snapshot.task_id)}
+                />
+              </div>
+            </>
+          )}
+        </main>
+
+        {mockControl && (
+          <DevSimBar
+            open={devSimOpen}
+            partialIndex={partialIndexSim}
+            onTogglePartialIndex={(next) => {
+              releaseActiveLocalHandle();
+              setPartialIndexSim(next);
+              const fresh = createMockTransport({
+                partialIndex: next,
+                delayPreview: async () => {
+                  if (latencyRef.current > 0) {
+                    await new Promise((r) => setTimeout(r, latencyRef.current));
+                  }
+                },
+              });
+              setTransport(fresh);
+              setMedia(null);
+              setIndexPage(null);
+              setPreview(null);
+              setPlan(null);
+              setTasks({});
+            }}
+            onFinishIndex={() => {
+              mockControl.finishIndex();
+              if (media && activeStreamIndex !== null) {
+                const currentFirst = indexPage?.frames[0]?.number ?? 1;
+                void loadIndexPage(media, activeStreamIndex, currentFirst).then(() => {
+                  showToast(t.toasts.indexCompleted);
+                });
+              }
+            }}
+            previewLatencyMs={previewLatencyMs}
+            onChangePreviewLatency={(ms) => {
+              setPreviewLatencyMs(ms);
+              latencyRef.current = ms;
+            }}
+            onReopenSource={() => {
+              if (media) void handleOpenMedia(media.identity.path);
+            }}
+            latestActiveTask={latestActiveTask}
+            onAdvanceTask={(taskId, outcome) => {
+              mockControl.advanceTask(taskId, outcome);
+            }}
+          />
+        )}
+
+        {toastMessage && (
+          <div className="fc-toast" role="status" aria-live="polite">
+            {toastMessage}
+          </div>
+        )}
+
+        <PathPickerDialog
+          open={pickerState.open}
+          mode={pickerState.mode}
+          transport={transport}
+          onClose={() => setPickerState((p) => ({ ...p, open: false }))}
+          onSelect={(selectedPath) => {
+            setPickerState((p) => ({ ...p, open: false }));
+            if (pickerState.target === "open_media") {
+              void handleOpenMedia(selectedPath);
+            } else if (pickerState.target === "settings_default") {
+              void patchSettingsSafe({ output_directory: selectedPath }).then(() => showToast(t.toasts.settingsSaved));
+            } else {
+              setForm((prev) => ({ ...prev, outputDirOverride: selectedPath }));
+              if (plan) setPlanStale(true);
+            }
+          }}
+        />
+
+        <JumpToDialog
+          open={jumpOpen}
+          onClose={() => setJumpOpen(false)}
+          onJump={async (target) => {
+            if (!media || activeStreamIndex === null) return null;
+            if (target.kind === "frame") {
+              await ensureFramePageLoaded(media, activeStreamIndex, target.number, indexPage);
+            }
+            return requestFramePreview(media, activeStreamIndex, target, previewQuality);
+          }}
+        />
+
+        <ClipboardDialog open={clipboardOpen} preview={preview} onClose={() => setClipboardOpen(false)} />
+
+        <SettingsDialog
+          open={settingsOpen}
+          settings={settings}
+          onClose={() => setSettingsOpen(false)}
+          onSave={async (patch) => {
+            await patchSettingsSafe(patch);
+            showToast(t.toasts.settingsSaved);
+          }}
+          onBrowseDefaultDir={() =>
+            setPickerState({ open: true, mode: "select_directory", target: "settings_default" })
+          }
+        />
+
+        <AboutDialog open={aboutOpen} transport={transport} onClose={() => setAboutOpen(false)} />
+
+        <TaskLogDialog task={inspectedTask} onClose={() => setInspectedTaskId(null)} />
+      </div>
+    </I18nContext.Provider>
+  );
+}

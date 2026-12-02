@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use crate::{Failure, Result};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::ffi::OsString;
+use std::io::{self, Read};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const STDERR_LIMIT: usize = 32 * 1024;
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub struct Cancellation(AtomicBool);
+
+impl Cancellation {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn check(&self) -> Result<()> {
+        if self.0.load(Ordering::Acquire) {
+            return Err(Failure::new("cancelled", "The operation was cancelled."));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct CommandRecord {
+    pub executable: String,
+    pub args: Vec<String>,
+    pub exit_code: Option<i32>,
+    pub stderr: String,
+}
+
+pub(crate) fn run<T: Send>(
+    executable: &Path,
+    runtime_directory: &Path,
+    args: &[OsString],
+    cancellation: &Cancellation,
+    timeout: Option<Duration>,
+    stdout_reader: impl FnOnce(&mut dyn Read) -> Result<T> + Send,
+    commands: &mut Vec<CommandRecord>,
+) -> Result<T> {
+    cancellation.check()?;
+    let mut record = CommandRecord {
+        executable: executable.to_string_lossy().into_owned(),
+        args: args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect(),
+        exit_code: None,
+        stderr: String::new(),
+    };
+    let mut command = Command::new(executable);
+    command
+        .args(args)
+        .current_dir(runtime_directory)
+        .env("TMP", runtime_directory)
+        .env("TEMP", runtime_directory)
+        .env("TMPDIR", runtime_directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            commands.push(record);
+            return Err(Failure::new("tool_start_failed", error.to_string()));
+        }
+    };
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let result = thread::scope(|scope| {
+        let output = scope.spawn(move || stdout_reader(&mut stdout));
+        let diagnostics = scope.spawn(move || read_limited(&mut stderr, STDERR_LIMIT));
+        let started = Instant::now();
+        let status = loop {
+            let stop = cancellation.check().err().or_else(|| {
+                timeout
+                    .filter(|limit| started.elapsed() >= *limit)
+                    .map(|_| Failure::new("tool_timeout", "The tool exceeded its time limit."))
+            });
+            if let Some(error) = stop {
+                let _ = child.kill();
+                record.exit_code = child.wait().ok().and_then(|status| status.code());
+                break Err(error);
+            }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    record.exit_code = status.code();
+                    break if status.success() {
+                        Ok(())
+                    } else {
+                        Err(Failure::new(
+                            "tool_failed",
+                            "The media tool reported an error.",
+                        ))
+                    };
+                }
+                Ok(None) => thread::sleep(Duration::from_millis(25)),
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(error.into());
+                }
+            }
+        };
+        if let Ok(Ok((bytes, truncated))) = diagnostics.join() {
+            record.stderr = String::from_utf8_lossy(&bytes).into_owned();
+            if truncated {
+                record.stderr.push_str("\n[truncated]");
+            }
+        }
+        let result = output.join().map_err(|_| {
+            Failure::new(
+                "tool_reader_failed",
+                "The output reader stopped unexpectedly.",
+            )
+        })?;
+        match status {
+            Err(error) if error.code != "tool_failed" => Err(error),
+            Err(error) => result.and(Err(error)),
+            Ok(()) => result,
+        }
+    });
+    commands.push(record);
+    result
+}
+
+fn read_limited(reader: &mut dyn Read, limit: usize) -> io::Result<(Vec<u8>, bool)> {
+    let mut bytes = Vec::new();
+    reader.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    let truncated = bytes.len() > limit;
+    if truncated {
+        bytes.truncate(limit);
+        io::copy(reader, &mut io::sink())?;
+    }
+    Ok((bytes, truncated))
+}
+
+pub(crate) fn capture(reader: &mut dyn Read) -> Result<Vec<u8>> {
+    let (bytes, truncated) = read_limited(reader, 4 * 1024 * 1024)?;
+    if truncated {
+        return Err(Failure::new(
+            "tool_output_limit",
+            "Media probe output exceeded 4 MiB.",
+        ));
+    }
+    Ok(bytes)
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Fingerprint {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+pub(crate) fn fingerprint(
+    reader: &mut dyn Read,
+    cancellation: Option<&Cancellation>,
+) -> Result<Fingerprint> {
+    let mut hasher = Sha256::new();
+    let mut total = 0;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        if let Some(token) = cancellation {
+            token.check()?;
+        }
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+        total += count as u64;
+    }
+    Ok(Fingerprint {
+        bytes: total,
+        sha256: format!("{:x}", hasher.finalize()),
+    })
+}

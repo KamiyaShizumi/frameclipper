@@ -1,0 +1,57 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+:root {
+  /* Mineral & Aqua Instrument Surfaces */
+  --bg-app: #e5eef4;
+  --bg-panel: #f7fbfd;
+  --bg-recessed: #dde7ee;
+  --bg-elevated: #ffffff;
+  --bg-viewport: #0d1923;
+
+  --glass-highlight: rgba(255, 255, 255, 0.84);
+  --border-subtle: #c4d4df;
+  --border-strong: #9eb6c7;
+
+  /* Ink & Typography */
+  --ink-primary: #12202b;
+  --ink-secondary: #435a6b;
+  --ink-muted: #526b7d;
+  --ink-inverse: #f1f7fa;
+
+  --font-ui: "IBM Plex Sans", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* A01 Aqua Glass & Jade Registration Accents */
+  --aqua-50: #e5f7fc;
+  --aqua-100: #c2ecf8;
+  --aqua-500: #089cc0;
+  --aqua-600: #027a9e;
+  --aqua-700: #025d7a;
+  --aqua-glow: #18c8e0;
+
+  --jade-50: #e3f8ec;
+  --jade-500: #14b858;
+  --jade-600: #0c8e43;
+  --jade-700: #096e33;
+
+  --amber-50: #fef3c7;
+  --amber-300: #fcd34d;
+  --amber-500: #f59e0b;
+  --amber-600: #b45309;
+  --amber-800: #78350f;
+
+  --crimson-50: #fee2e2;
+  --crimson-300: #fca5a5;
+  --crimson-500: #ef4444;
+  --crimson-600: #b91c1c;
+  --crimson-800: #7f1d1d;
+
+  /* Elevation & Radii */
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+  --shadow-panel: 0 1px 2px rgba(18, 32, 43, 0.06), inset 0 1px 0 var(--glass-highlight);
+  --shadow-popover: 0 12px 28px rgba(16, 25, 32, 0.16), 0 2px 6px rgba(16, 25, 32, 0.08);
+  --shadow-aqua-btn: 0 2px 6px rgba(2, 122, 158, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  --focus-ring: 0 0 0 2px #f6fafc, 0 0 0 4px var(--aqua-500);
+}

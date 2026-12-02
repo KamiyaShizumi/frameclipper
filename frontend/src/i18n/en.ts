@@ -1,0 +1,474 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type { Notice } from "../core/contract.ts";
+import type { Dictionary } from "./zh-CN.ts";
+
+export const en: Dictionary = {
+  appName: "Frame Clipper",
+  appTagline: "Frame-accurate still extraction & lossless clip cutting",
+  simulatedBadge: "Simulated Data",
+  simulatedBanner: "Using simulated data. Previews and exports do not touch local files.",
+  openMedia: "Open Media",
+  settings: "Settings",
+  about: "About",
+  language: "Language",
+  devSimToggle: "Sim Controls",
+  unknown: "Unknown",
+  none: "None",
+  close: "Close",
+  cancel: "Cancel",
+  confirm: "Confirm",
+  save: "Save",
+  apply: "Apply",
+  reset: "Reset Defaults",
+  copy: "Copy",
+  copied: "Copied",
+  browse: "Browse",
+  retry: "Retry",
+  details: "Details",
+  emptyStateTitle: "Inspect a video frame by frame",
+  emptyStateHint: "Choose a video file or drop it here to begin.",
+  panelResize: "Resize the preview pane",
+  dropNotFixture: "Simulated mode only includes C:\\FrameClipperFixtures\\Theater.mkv.",
+  panelPreviewTitle: "Panel 1 - Video Preview & Timeline",
+  panelExportTitle: "Extraction & Export",
+  toasts: {
+    markedIn: (frame) => `In point set to frame #${frame}`,
+    markedOut: (frame) => `Out point set to frame #${frame}`,
+    settingsSaved: "Settings saved",
+    taskStarted: (taskId) => `Queued export task ${taskId}`,
+    taskCancelled: (taskId) => `Cancelled task ${taskId}`,
+    copied: "Copied to clipboard",
+    streamSwitched: (index) => `Active video stream switched to #${index}`,
+    indexCompleted: "Frame indexing complete",
+  },
+  mediaSummary: {
+    container: "Container",
+    size: "Size",
+    duration: "Duration",
+    videoStreams: "Timed Video",
+    audioStreams: "Audio",
+    subtitleStreams: "Subtitles",
+    coversAndAttachments: "Covers / Attach",
+    chapters: "Chapters",
+    activeVideoStream: "Active Video Stream",
+    technicalDetails: "Tech Details",
+    hideDetails: "Hide Details",
+    streamSummaryCompact: (v, a, s, c) => `${v}V / ${a}A / ${s}S / ${c}C`,
+    streamIndex: "Stream",
+    kind: "Kind",
+    codec: "Codec",
+    resolution: "Resolution",
+    pixelFormat: "Pixel Format",
+    timeBase: "Time Base",
+    language: "Language",
+    title: "Title",
+    colorspace: "Colorspace",
+    hdrMetadata: "HDR Metadata",
+    sarDar: "SAR / DAR",
+    rotation: "Rotation",
+    sampleRate: "Sample Rate",
+    channels: "Channels",
+    sha256: "SHA-256",
+    toolVersion: "Probe Tool",
+  },
+  streamKinds: {
+    video: "Timed Video",
+    audio: "Audio",
+    subtitle: "Subtitle",
+    attached_picture: "Attached Cover",
+    attachment: "Attachment",
+    data: "Data",
+    unknown: "Unknown",
+  },
+  streamKindShort: {
+    video: "V",
+    audio: "A",
+    subtitle: "S",
+    attached_picture: "C",
+    attachment: "T",
+    data: "D",
+    unknown: "?",
+  },
+  preview: {
+    fitMode: "Fit",
+    originalMode: "100%",
+    recenter: "Recenter",
+    panHint: "100% Original Pixels, drag or nudge to pan",
+    panLeft: "Pan left",
+    panUp: "Pan up",
+    panDown: "Pan down",
+    panRight: "Pan right",
+    audioTrack: "Preview Audio",
+    subtitlesToggle: "Subtitles",
+    subtitlesNeverBurned: "Preview only (not in export)",
+    accuracyConfirmed: "Confirmed",
+    accuracyPending: "Pending",
+    copyFrame: "Copy",
+    fullscreen: "Fullscreen",
+    exitFullscreen: "Exit Fullscreen",
+    previewOnlyNotice: "Preview display settings do not affect exports",
+  },
+  transport: {
+    firstFrame: "First",
+    prevStep: "Step Back",
+    play: "Play",
+    pause: "Pause",
+    nextStep: "Step Forward",
+    lastFrame: "Last",
+    markIn: "In",
+    markOut: "Out",
+    jumpTo: "Jump",
+    precisionMs: "ms",
+    precisionUs: "μs",
+    frameCounter: "Frame",
+    unknownTotal: "Unknown",
+    indexedThrough: "indexed through",
+    indexPartialBadge: "Partial Index",
+    indexCompleteBadge: "Index Complete",
+    stepGearLabel: "Step Gear",
+    stepGearFrames: "f",
+    ptsLabel: "PTS",
+  },
+  timeline: {
+    title: "Frame Timeline",
+    frameLabel: (number) => `Frame ${number}`,
+    zoomOut: "Zoom Out",
+    zoomIn: "Zoom In",
+    zoomReset: "Reset",
+    keyframeHint: "Keyframe candidate",
+    unindexedRegion: "Unindexed region",
+    inMarker: "IN",
+    outMarker: "OUT",
+    empty: "Open media to inspect the frame timeline",
+    pagePrev: "Prev",
+    pageNext: "Next",
+    pageRange: (first, last) => `Frames ${first}-${last}`,
+  },
+  exportPanel: {
+    modeStill: "Still Image",
+    modeClip: "Video Clip",
+    targetMode: "Target Mode",
+    targetSingle: "Single",
+    targetBatch: "Batch List",
+    targetInterval: "Fixed Interval",
+    addressKindLabel: "Input Mode",
+    addressKindFrame: "Frame",
+    addressKindTime: "Time",
+    useCurrentFrame: "Current",
+    targetInputLabel: "Target",
+    batchHint: "Enter frame numbers (e.g. 1, f:3) or times (e.g. 0.250, 00:00:00.250) per line or comma",
+    intervalStart: "Start",
+    intervalEnd: "End",
+    intervalStep: "Step",
+    stillMode: "Still Mode",
+    losslessImageMode: "Lossless Image",
+    nativePixelsMode: "Native Pixels",
+    stillFormat: "Format",
+    allowDuplicates: "Keep duplicate mapped frames",
+    allowDuplicatesHint: "Deduplicates by default while preserving first-seen order",
+    clipStart: "Start",
+    clipEnd: "End",
+    clipMode: "Clip Mode",
+    streamCopyMode: "Stream Copy (Default)",
+    frameAccurateMode: "Frame Accurate",
+    container: "Container",
+    videoEncoder: "Video Encoder",
+    encoderAuto: "Auto (Match Source)",
+    streamSelection: "Stream Selection",
+    referenceStreamLocked: "Active reference",
+    streamRetain: "Retain",
+    streamExclude: "Exclude",
+    streamSeparate: "Export Separately",
+    outputDirectory: "Output Directory",
+    noDefaultOutputDir: "No fixed default output directory set",
+    setDefaultDir: "Set as Default",
+    validationLevel: "Validation",
+    validationDefault: "Default",
+    validationDeep: "Deep",
+    runPreflight: "Run Preflight",
+    preflightStale: "Options changed. Run preflight to update the plan.",
+    mappedFrameHint: (frame, time) => `Maps to frame #${frame} (${time})`,
+    inclusiveCountHint: (first, last, count) => `Range: #${first} → #${last}, ${count} frames (inclusive)`,
+  },
+  stillFormats: {
+    png: "PNG (Default)",
+    bmp: "BMP",
+    tiff: "TIFF",
+    jxl: "JPEG XL",
+    webp: "WebP (Lossless)",
+    ppm: "PPM",
+    pam: "PAM",
+    exr: "OpenEXR",
+    raw: "RAW (Raw Pixels + JSON)",
+  },
+  planCard: {
+    title: "Export Plan & Preflight",
+    empty: "Adjust options and run preflight to preview the export plan.",
+    statusReady: "Ready",
+    statusNeedsConfirmation: "Needs Confirmation",
+    statusBlocked: "Blocked",
+    requestedRange: "Requested Range",
+    actualRange: "Actual Feasible Range",
+    rangeEvidenceEstimated: "Estimated (verified on run)",
+    rangeEvidenceVerified: "Verified",
+    framesCount: "frames",
+    remuxNoReencode: "Remux / Stream copy only — no re-encoding",
+    willReencodeBanner: "Will re-encode",
+    streamPlan: "Per-Stream Plan",
+    warnings: "Notes & Limits",
+    confirmationsTitle: "Review changes",
+    confirmationsHint: "Confirm the changes below before exporting:",
+    filenamePreview: "Output Filename Preview",
+    sequenceNote: "{sequence} is filled with the next export number when saved",
+    expectedOutputs: "Expected Primary Outputs",
+    startExport: "Start Export",
+    confirmRemaining: (count) => `${count} item(s) to confirm`,
+    staleReason: "Options changed — run preflight again",
+    blockedReason: "Adjust incompatible options above",
+  },
+  streamActions: {
+    copy: "Stream Copy",
+    remux: "Remux (No Re-encode)",
+    lossless_encode: "Lossless Re-encode",
+    lossy_encode: "Lossy Re-encode",
+    retime: "Retime",
+    separate: "Separate Export",
+    exclude: "Exclude",
+    unsupported: "Unsupported",
+  },
+  tasks: {
+    title: "Task Queue",
+    empty: "No export tasks yet",
+    progressUnknown: "Total unknown",
+    speed: "Speed",
+    eta: "ETA",
+    cancelTask: "Cancel",
+    commitLocked: "Writing output...",
+    retryTask: "Re-preflight & Retry",
+    viewLog: "Log & Result",
+    simulatedNotice: "Simulated export complete",
+    outputPaths: "Output Paths",
+    globalNumbers: "Global Numbers",
+    validationLabel: "Validation",
+    validationSimulated: "Simulated",
+    copyLog: "Copy Diagnostic Log",
+  },
+  taskPhases: {
+    queued: "Queued",
+    preflight: "Preflight",
+    awaiting_confirmation: "Awaiting Confirmation",
+    running: "Running",
+    verifying: "Verifying",
+    committing: "Committing",
+    succeeded: "Simulated",
+    failed: "Failed",
+    cancelled: "Cancelled",
+    interrupted: "Interrupted",
+  },
+  pathPicker: {
+    openFileTitle: "Open Media File",
+    selectDirTitle: "Select Output Directory",
+    currentPath: "Current Path",
+    goUp: "Up",
+    go: "Go",
+    emptyDir: "Directory is empty",
+    openSelectedFile: "Open File",
+    selectCurrentDir: "Select This Directory",
+    directoryType: "Folder",
+    fileType: "Media",
+    keyboardHint: "↑/↓ Select | Enter Open/Enter | Backspace Parent",
+  },
+  jumpDialog: {
+    title: "Jump to Frame or Time",
+    modeFrame: "Frame Number (1-based)",
+    modeTime: "Relative Time (sec or HH:MM:SS.mmm)",
+    inputLabel: "Target",
+    placeholderFrame: "e.g. 3",
+    placeholderTime: "e.g. 0.250 or 00:00:00.250",
+    jumpAction: "Jump",
+  },
+  clipboardDialog: {
+    title: "Copy Current Frame to Clipboard",
+    body: "Copy the current frame to the clipboard as a bitmap.",
+    conversionNote: "Clipboard copies convert to RGB bitmap (not raw source pixels) without creating a file or using an export number.",
+    noSequenceNote: "",
+    confirmCopy: "Copy Frame",
+  },
+  settingsDialog: {
+    title: "Settings",
+    tabGeneral: "General & Paths",
+    tabShortcuts: "Shortcuts",
+    tabStorage: "Storage & Cache",
+    localeLabel: "Interface Language",
+    precisionLabel: "Time Display Precision",
+    defaultOutputDir: "Fixed Default Output Directory",
+    defaultValidation: "Default Validation Level",
+    shortcutAction: "Action",
+    shortcutKey: "Binding",
+    shortcutPressKey: "Press key combo…",
+    shortcutConflict: "Shortcut conflict detected",
+    resetShortcuts: "Reset All Defaults",
+    storageSimBanner: "In simulated mode, cleanup applies to the current session only.",
+    storageRootTitle: "Application Data Folders",
+    storageBuckets: {
+      cache: "Frame index & preview cache",
+      logs: "Old logs",
+      temp: "Temporary files",
+      protectedData: "Settings & export counter (kept on cleanup)",
+    },
+    clearCacheBtn: "Clear Cache",
+    clearCacheDone: "Cache cleared. Settings and export counter were kept.",
+  },
+  aboutDialog: {
+    title: "About Frame Clipper",
+    purpose: "Open-source desktop utility for frame-accurate still extraction and lossless video clip cutting.",
+    developerLabel: "Developer",
+    licenseLabel: "License",
+    versionLabel: "Version",
+    compileWeekLabel: "Compile ISO Week",
+    toolVersionLabel: "Media Tooling",
+    mockBlankValue: "—",
+    viewLicense: "View Full GPLv3 License",
+    thirdPartyTitle: "Frontend Dependencies & Fonts",
+    copyDiagnostics: "Copy Diagnostics",
+  },
+  devSim: {
+    title: "Simulation Controls",
+    partialIndex: "Partial Index Mode",
+    finishIndex: "Finish Index",
+    previewLatency: "Simulated Preview Latency",
+    reopenSource: "Reopen Sample",
+    advanceTask: "Advance Step",
+    forceFail: "Force Failed",
+    forceInterrupt: "Force Interrupted",
+    noActiveTask: "No active task",
+  },
+  shortcutNames: {
+    step_1: "1 Frame Gear",
+    step_2: "2 Frames Gear",
+    step_4: "4 Frames Gear",
+    step_8: "8 Frames Gear",
+    step_12: "12 Frames Gear",
+    step_24: "24 Frames Gear",
+    step_30: "30 Frames Gear",
+    step_prev: "Step Earlier by Gear",
+    step_next: "Step Later by Gear",
+    play_pause: "Play / Pause",
+    jump_first: "Jump to First Frame",
+    jump_last: "Jump to Last Frame",
+    mark_in: "Set Clip In Point",
+    mark_out: "Set Clip Out Point",
+    jump_dialog: "Jump to Time or Frame",
+    preflight: "Run Export Preflight",
+    open_file: "Open Media",
+    toggle_fullscreen: "Toggle Fullscreen",
+  },
+  formatNotice(notice: Notice) {
+    const d = notice.details ?? {};
+    switch (notice.code) {
+      case "invalid_time":
+        return { title: "Invalid time format", description: "Enter decimal seconds (e.g. 0.250) or HH:MM:SS.fraction." };
+      case "invalid_target":
+        return { title: "Invalid target", description: "Enter a positive integer frame number or valid time." };
+      case "frame_out_of_range":
+        return { title: "Frame out of range", description: "The requested frame does not exist in this video stream." };
+      case "time_out_of_range":
+        return { title: "Time out of range", description: "The requested time falls outside the stream playback span." };
+      case "index_incomplete":
+        return {
+          title: "Indexing in progress",
+          description: `Indexed through frame ${String(d.indexed_through ?? "?")} so far. Please wait.`,
+        };
+      case "range_reversed":
+        return { title: "Invalid range", description: "End target cannot precede start target." };
+      case "targets_required":
+        return { title: "Enter a target", description: "Specify at least one valid frame number or timestamp." };
+      case "source_changed":
+        return { title: "Media reloaded", description: "Source changed. Run preflight again to update the plan." };
+      case "video_stream_required":
+        return { title: "Select a video stream", description: "The selected stream is not a timed video stream." };
+      case "task_not_found":
+        return { title: "Task not found", description: "The requested export task could not be found." };
+      case "source_unavailable":
+        return { title: "Cannot open file", description: `Simulated mode only includes the built-in sample: ${String(d.path ?? "")}` };
+      case "directory_unavailable":
+        return { title: "Directory unavailable", description: `Cannot read directory: ${String(d.directory ?? "")}` };
+      case "invalid_index_page":
+        return { title: "Invalid index range", description: "Requested frame index bounds are invalid." };
+      case "plan_stale":
+        return { title: "Plan out of date", description: "Run preflight again to update the export plan." };
+      case "plan_blocked":
+        return { title: "Cannot export", description: "Adjust the incompatible options above first." };
+      case "confirmation_required":
+        return { title: "Review required", description: "Confirm the changes above before starting export." };
+      case "commit_in_progress":
+        return { title: "Writing output", description: "Task is writing final output and cannot be cancelled now." };
+      case "retry_unavailable":
+        return { title: "Retry unavailable", description: "Only failed, cancelled, or interrupted tasks can be retried." };
+      case "settings_stale":
+        return { title: "Settings synced", description: "Latest settings have been loaded." };
+      case "fixture_export_failed":
+        return { title: "Simulated export failed", description: "Triggered simulated failure from simulation controls." };
+      case "duplicates_removed":
+        return {
+          title: "Duplicate targets removed",
+          description: `Entered ${String(d.requested ?? "?")} targets; exporting ${String(d.retained ?? "?")} unique frames.`,
+        };
+      case "pixel_conversion":
+        return {
+          title: "Pixel format conversion",
+          description: `Converts from ${String(d.from ?? "?")} to ${String(d.to ?? "?")}.`,
+        };
+      case "format_unsupported":
+        return {
+          title: "Combination unavailable",
+          description: `Simulated mode does not support ${String(d.mode ?? "?")} + ${String(d.format ?? "?")} (supports RAW and PNG).`,
+        };
+      case "range_changed":
+        return {
+          title: "Start adjusted for stream copy",
+          description: `Starts at frame ${String(d.actual_first ?? "?")} (requested frame ${String(d.requested_first ?? "?")}).`,
+        };
+      case "will_reencode":
+        return {
+          title: "Will re-encode",
+          description: `Stream #${String(d.stream_index ?? "?")} will be losslessly re-encoded to match exact frame bounds.`,
+        };
+      case "stream_excluded":
+        return {
+          title: "Stream excluded",
+          description: `Stream #${String(d.stream_index ?? "?")} will be omitted from the output file.`,
+        };
+      case "stream_incompatible":
+        return {
+          title: "Incompatible with container",
+          description: `Stream #${String(d.stream_index ?? "?")} cannot be muxed into ${String(d.container ?? "?")}. Export subtitles separately, exclude, or switch container.`,
+        };
+      case "output_directory_required":
+        return { title: "Choose an output folder", description: "Select an output folder before running preflight." };
+      case "frame_format_changed":
+        return {
+          title: "Frame format changed",
+          description: "Resolution or pixel format changed before the target frame; preview is unavailable for this frame.",
+        };
+      case "raw_layout_unsupported":
+        return {
+          title: "Raw pixel layout unsupported",
+          description: "This pixel format is not yet verified for native RAW export. Switch to Lossless Image mode instead.",
+        };
+      case "preview_cancelled":
+        return { title: "Preview cancelled", description: "Switched to a newer target frame." };
+      case "rpc_timeout":
+        return { title: "Backend request timed out", description: "The media service did not respond in time. Please retry." };
+      case "host_unavailable":
+        return { title: "Media service stopped", description: "Restart Frame Clipper to continue." };
+      case "export_unavailable":
+        return { title: "Export unavailable", description: "This development build supports opening media, frame navigation, and preview." };
+      case "directory_too_large":
+        return { title: "Too many items in this folder", description: "Choose a smaller folder or enter the full path to a media file." };
+      default:
+        return { title: notice.code, description: JSON.stringify(d) };
+    }
+  },
+};

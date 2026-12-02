@@ -1,0 +1,115 @@
+{
+  "tool": "Built-in ImageGen",
+  "model": null,
+  "candidates": [
+    {
+      "id": "A01",
+      "concept": "Glass registration clip",
+      "approval": "approved",
+      "approved_on": "2026-11-29",
+      "file": "originals/A01.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "81f0ab5d26b0bded95f5e5a790574af31828c3a8c099d67135a98f29f587648f",
+      "generated_file": "exec-5c8d53e5-b079-4813-906e-0bd5d15356a5.png",
+      "generated_file_modified_utc": "2026-11-29T00:56:15+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Aqua Glass. A squat rounded aquamarine translucent single film-frame block tilted slightly in three-quarter view, with two large dark film sprocket cutouts on each side and a thick polished emerald registration corner lightly clipping onto the upper-right edge. Blue-green optical glass, bevels and clean dark structure. Make the film-frame silhouette and corner distinct on light and dark backgrounds."
+    },
+    {
+      "id": "A02",
+      "concept": "Dual glass aperture",
+      "approval": "pending",
+      "file": "originals/A02.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "1aafcc2db9027803cf0003e68abbbbd7c53c0caeb478e3416848565c9d52bfc8",
+      "generated_file": "exec-5905421d-e4ee-4231-b378-4c7f21062dc5.png",
+      "generated_file_modified_utc": "2026-11-29T00:57:36+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Aqua Glass. Two compact translucent frames align into one focused assembly: a navy glass film window and a clear cyan capture aperture offset just a little forward like a physical viewfinder. Fat smooth molded contours and one soft spectrum highlight. Predominantly straight-on, broad inset, airy interior, very few details."
+    },
+    {
+      "id": "A03",
+      "concept": "Amber frame marker",
+      "approval": "pending",
+      "file": "originals/A03.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "16aef4ae7269f0e24a48730aa5b35c15d3b686293bb6a5d7f0c15e55e5fa6fc2",
+      "generated_file": "exec-46eeade6-02b3-4268-8037-3757295528ad.png",
+      "generated_file_modified_utc": "2026-11-29T00:56:55+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Aqua Glass. A solid clear azure gel frame with clipped angled corners holds one distinct warm amber transparent frame marker, like a physical jewel clipped into a single video frame. Pronounced glass depth and clean silhouette. Emphasize the interplay of the round amber marker and angular blue body, with no tiny decorative notches."
+    },
+    {
+      "id": "B01",
+      "concept": "Film-frame clamp",
+      "approval": "pending",
+      "file": "originals/B01.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "cb698f17bc96f8dbf8bdd13a62887e08e295360e54964455958eebae1c1586cc",
+      "generated_file": "exec-e6df8595-b13a-4229-a280-c4341f6358b9.png",
+      "generated_file_modified_utc": "2026-11-29T00:56:50+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Millennium Mascot. An original friendly animated film-frame clip character: its body is a compact thick turquoise square movie frame, with a little warm white friendly face inset in the solid top bezel and a broad spring clip clasp on the opposite side. Chunky blue-black grip, friendly expression, lively lean, high-end 2004 desktop rendering. Visibly a square film clamp, with no paperclip-shaped anatomy."
+    },
+    {
+      "id": "B02",
+      "concept": "Spring splicer",
+      "approval": "pending",
+      "file": "originals/B02.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "5f09870edb7959d049385d4a30947b572a2ae3e390083dc9e95e92d134db9709",
+      "generated_file": "exec-752df8f4-c6c8-452c-95b3-32b064c84a41.png",
+      "generated_file_modified_utc": "2026-11-29T00:57:49+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Millennium Mascot. An original cheerful orange and ocean-blue hinge character resembling a standing physical film splicer with a square frame aperture under its little face, curved spring jaw, and only two chunky tapered feet integrated into the silhouette. Witty, inviting attitude. Smooth semigloss plastic and metal. Keep a bold stable triangular silhouette and simple expression."
+    },
+    {
+      "id": "B03",
+      "concept": "Film cartridge robot",
+      "approval": "pending",
+      "file": "originals/B03.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "65dd0389d1f353f600ce98ea5378dc656c9d3f3bff4d029164e94ff5a71376f9",
+      "generated_file": "exec-59ce876a-a57f-4647-a4a3-db5a460128c1.png",
+      "generated_file_modified_utc": "2026-11-29T00:58:27+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Millennium Mascot. An original compact purple-blue frame inspection robot, shaped as a squat film cartridge with a large single cyclopean cyan camera eye above a film gate and a little cream status smile integrated into the hinge. Mildly expressive, no arms, simple ear-like built-in film tabs, late-2000s glossy toy-like curvature."
+    },
+    {
+      "id": "C01",
+      "concept": "Jog wheel",
+      "approval": "pending",
+      "file": "originals/C01.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "5ff4db4e584a626d6a5552d5de2588b19ef67e4efcacdda23448a74a1ca47b0c",
+      "generated_file": "exec-cb5629c6-e7ed-43c0-b558-b6b7c9023e54.png",
+      "generated_file_modified_utc": "2026-11-29T00:58:14+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Retro Multimedia. A small brushed-aluminum video jog wheel controller in three-quarter view with a bright blue gel center containing an inset squared film window, and two or three large indexing ticks around the dial. Emphasize a round silver silhouette, a dark ring, and balanced cyan. It should read as a tangible, precise media control from 2005."
+    },
+    {
+      "id": "C02",
+      "concept": "Editing deck",
+      "approval": "pending",
+      "file": "originals/C02.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "acc899363f6dd67434f2dfc9df981268b2484d9c8ddb4bc475cd8be3427b53d6",
+      "generated_file": "exec-ac68f753-cc4a-434c-9844-abe86989c48f.png",
+      "generated_file_modified_utc": "2026-11-29T00:58:55+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Retro Multimedia. A stout glossy cobalt editing deck from a 2000s video workstation. Its main element is a horizontal dark film strip held by two silver range brackets, with a prominent amber playhead in the center. The rails and brackets form a single physical object, simplified and slightly isometric. No microscopic labels or numbers."
+    },
+    {
+      "id": "C03",
+      "concept": "Clapper hinge",
+      "approval": "pending",
+      "file": "originals/C03.png",
+      "width": 1254,
+      "height": 1254,
+      "sha256": "328c278ba9671540f02bc8127736348d6b6ab953ad4c28b032ee79bc60ca2bc6",
+      "generated_file": "exec-c2c07a49-1558-4b0c-a1cd-fc55eab7e7d7.png",
+      "generated_file_modified_utc": "2026-11-29T00:58:52+00:00",
+      "prompt": "Generate one independent 1024-by-1024 square RGBA Windows application icon candidate for Frame Clipper, a tool for accurately extracting video frames and clipping video ranges. Use true transparent alpha around a single centered object, generous even clear outer margin, no ambient environment, no shadow extending far beyond the object, and a strong silhouette that reads at 16 to 32 pixels. Use the tactile, welcoming, beveled desktop software design language of 2000?2010 and Aqua Core, with restrained clean specular highlights, a natural sense of depth, and a simple, genuinely original visual metaphor. No text, letter, number, wordmark, watermark, recognizable existing company icon or mascot. Render one icon only, fully inside the canvas. Retro Multimedia. An isolated compact silver clapper hinge clipped across a glossy ocean-blue single film frame, at a jaunty diagonal, with exactly two broad contrasting marks on the silver hinge and only the thick enough sprocket details. Sculptural anodized surfaces, restrained dark shadows, cool metallic color with one saturated lime-blue accent."
+    }
+  ]
+}

@@ -1,0 +1,645 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use crate::index::read_frames;
+use crate::preview::{MAX_INPUT_PIXELS, dimensions, read_png};
+use crate::process::{PROBE_TIMEOUT, capture, fingerprint, run};
+use crate::raw::MAX_RAW_PIXELS;
+use crate::source::{guard_source_read, local_path, runtime_temp};
+use crate::{
+    CONTRACT_VERSION, Cancellation, CommandRecord, Failure, Frame, FrameIndex, NativeRawFrame,
+    PreviewPng, PreviewQuality, RawLayout, Result, SourceIdentity, TimeBase,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const VERSION: &str = "9.1-essentials_build-www.gyan.dev";
+const FFMPEG_SHA256: &str = "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07";
+const FFPROBE_SHA256: &str = "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08";
+// Containers used for the prototype. Script/playlist demuxers are excluded.
+const DEMUXERS: &str = "asf,avi,dv,flv,matroska,mov,mpeg,mpegts,mpegvideo,mxf,nut,ogg,rm";
+const FRAME_FIELDS: &str = "frame=stream_index,pts,pkt_dts,best_effort_timestamp,duration,key_frame,pict_type,width,height,pix_fmt";
+const INDEX_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamKind {
+    Video,
+    Audio,
+    Subtitle,
+    AttachedPicture,
+    Attachment,
+    Data,
+    Unknown,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Stream {
+    pub index: u32,
+    pub kind: StreamKind,
+    pub codec: Option<String>,
+    pub time_base: Option<TimeBase>,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub details: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MediaSource {
+    pub contract_version: u32,
+    pub identity: SourceIdentity,
+    pub tool_version: String,
+    pub status: &'static str,
+    pub format: Value,
+    pub streams: Vec<Stream>,
+    pub chapters: Vec<Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Capabilities {
+    pub version: String,
+    pub encoders_reported_by_tool: Vec<&'static str>,
+    pub muxers_reported_by_tool: Vec<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FrameHash {
+    pub stream_index: u32,
+    pub frame_number: usize,
+    pub pixel_format: String,
+    pub packed_bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Probe {
+    format: Value,
+    #[serde(default)]
+    streams: Vec<Value>,
+    #[serde(default)]
+    chapters: Vec<Value>,
+}
+
+pub struct Tools {
+    ffmpeg: PathBuf,
+    ffprobe: PathBuf,
+    temp: PathBuf,
+}
+
+fn args(values: &[&str]) -> Vec<OsString> {
+    values.iter().map(|value| OsString::from(*value)).collect()
+}
+
+fn input_args() -> Vec<OsString> {
+    args(&[
+        "-v",
+        "error",
+        "-protocol_whitelist",
+        "file",
+        "-format_whitelist",
+        DEMUXERS,
+        "-threads",
+        "1",
+    ])
+}
+
+impl Tools {
+    pub fn open(directory: &Path, cancellation: &Cancellation) -> Result<Self> {
+        let directory = local_path(directory)?;
+        let temp = runtime_temp()?;
+        let ffmpeg = locate(&directory, &temp, "ffmpeg", FFMPEG_SHA256, cancellation)?;
+        let ffprobe = locate(&directory, &temp, "ffprobe", FFPROBE_SHA256, cancellation)?;
+        Ok(Self {
+            ffmpeg,
+            ffprobe,
+            temp,
+        })
+    }
+
+    pub fn capabilities(&self, cancellation: &Cancellation) -> Result<Capabilities> {
+        let mut commands = Vec::new();
+        let encoders = self
+            .execute_text(
+                &self.ffmpeg,
+                &args(&["-hide_banner", "-encoders"]),
+                cancellation,
+                &mut commands,
+            )
+            .map_err(|error| error.with_commands(std::mem::take(&mut commands)))?;
+        let muxers = self
+            .execute_text(
+                &self.ffmpeg,
+                &args(&["-hide_banner", "-muxers"]),
+                cancellation,
+                &mut commands,
+            )
+            .map_err(|error| error.with_commands(commands))?;
+        Ok(Capabilities {
+            version: VERSION.into(),
+            encoders_reported_by_tool: listed(
+                &encoders,
+                &[
+                    "png", "bmp", "tiff", "libjxl", "libwebp", "ppm", "pam", "exr", "rawvideo",
+                    "ffv1", "libx264",
+                ],
+            ),
+            muxers_reported_by_tool: listed(
+                &muxers,
+                &["image2", "rawvideo", "matroska", "mp4", "mov", "webm"],
+            ),
+        })
+    }
+
+    pub fn probe(&self, path: &Path, cancellation: &Cancellation) -> Result<MediaSource> {
+        let path = local_path(path)?;
+        let guard = guard_source_read(&path);
+        let identity = SourceIdentity::read(&path, cancellation)?;
+        let mut commands = Vec::new();
+        let mut arguments = input_args();
+        arguments.extend(args(&[
+            "-show_format",
+            "-show_streams",
+            "-show_chapters",
+            "-of",
+            "json",
+            "-i",
+        ]));
+        arguments.push(identity.path.as_os_str().to_owned());
+        let result = (|| {
+            let text = self.execute_text(&self.ffprobe, &arguments, cancellation, &mut commands)?;
+            check_diagnostics(&commands)?;
+            let probe: Probe = serde_json::from_str(&text)
+                .map_err(|error| Failure::new("probe_invalid", error.to_string()))?;
+            let streams = probe
+                .streams
+                .into_iter()
+                .map(describe_stream)
+                .collect::<Result<Vec<_>>>()?;
+            let status = if streams
+                .iter()
+                .any(|stream| stream.kind == StreamKind::Video)
+            {
+                "probed"
+            } else {
+                "no_timed_video"
+            };
+            identity.finish_read(guard, cancellation)?;
+            Ok(MediaSource {
+                contract_version: CONTRACT_VERSION,
+                identity,
+                tool_version: VERSION.into(),
+                status,
+                format: probe.format,
+                streams,
+                chapters: probe.chapters,
+            })
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub fn index(
+        &self,
+        source: &MediaSource,
+        stream_index: u32,
+        cancellation: &Cancellation,
+    ) -> Result<FrameIndex> {
+        let stream = source
+            .streams
+            .iter()
+            .find(|stream| stream.index == stream_index && stream.kind == StreamKind::Video)
+            .ok_or_else(|| Failure::new("video_stream_required", "Select a timed video stream."))?;
+        let guard = guard_source_read(&source.identity.path);
+        source.identity.recheck(cancellation)?;
+        let mut arguments = input_args();
+        arguments.extend(args(&["-select_streams"]));
+        arguments.push(stream_index.to_string().into());
+        arguments.extend(args(&[
+            "-show_frames",
+            "-show_entries",
+            FRAME_FIELDS,
+            "-of",
+            "compact=p=1:nk=0:e=none",
+            "-i",
+        ]));
+        arguments.push(source.identity.path.as_os_str().to_owned());
+        let mut commands = Vec::new();
+        let result = (|| {
+            let frames = run(
+                &self.ffprobe,
+                &self.temp,
+                &arguments,
+                cancellation,
+                Some(INDEX_TIMEOUT),
+                |output| read_frames(output, stream_index),
+                &mut commands,
+            )?;
+            check_diagnostics(&commands)?;
+            source.identity.finish_read(guard, cancellation)?;
+            Ok(FrameIndex::new(
+                source.identity.sha256.clone(),
+                VERSION.into(),
+                stream_index,
+                stream.time_base,
+                frames,
+            ))
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub fn frame_hash(
+        &self,
+        source: &MediaSource,
+        index: &FrameIndex,
+        number: usize,
+        cancellation: &Cancellation,
+    ) -> Result<FrameHash> {
+        let frame = indexed_frame(source, index, number)?;
+        let pixel_format = frame
+            .pixel_format
+            .as_ref()
+            .filter(|value| {
+                !value.is_empty()
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            })
+            .ok_or_else(|| {
+                Failure::new(
+                    "pixel_format_unknown",
+                    "The selected frame has no known pixel format.",
+                )
+            })?;
+        source.identity.recheck(cancellation)?;
+        let mut arguments =
+            native_frame_args(source, index.stream_index, number, pixel_format, None);
+        arguments.extend(args(&["-f", "framehash", "-hash", "sha256", "pipe:1"]));
+        let mut commands = Vec::new();
+        let result = (|| {
+            let report =
+                self.execute_text(&self.ffmpeg, &arguments, cancellation, &mut commands)?;
+            check_diagnostics(&commands)?;
+            let (packed_bytes, sha256) = parse_hash(&report)?;
+            source.identity.recheck(cancellation)?;
+            Ok(FrameHash {
+                stream_index: index.stream_index,
+                frame_number: number,
+                pixel_format: pixel_format.to_string(),
+                packed_bytes,
+                sha256,
+            })
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub fn native_raw_frame(
+        &self,
+        source: &MediaSource,
+        index: &FrameIndex,
+        number: usize,
+        cancellation: &Cancellation,
+    ) -> Result<NativeRawFrame> {
+        cancellation.check()?;
+        let frame = indexed_frame(source, index, number)?;
+        let layout = RawLayout::for_frame(frame)?;
+        // The framehash and rawvideo muxers consume separately decoded packets.
+        let reference = self.frame_hash(source, index, number, cancellation)?;
+        let mut arguments = native_frame_args(
+            source,
+            index.stream_index,
+            number,
+            layout.pixel_format,
+            Some(MAX_RAW_PIXELS),
+        );
+        arguments.extend(args(&["-f", "rawvideo", "pipe:1"]));
+        let mut commands = Vec::new();
+        let result = (|| {
+            let bytes = run(
+                &self.ffmpeg,
+                &self.temp,
+                &arguments,
+                cancellation,
+                Some(PROBE_TIMEOUT),
+                |reader| {
+                    let mut bytes = Vec::with_capacity(layout.byte_length + 1);
+                    reader
+                        .take(layout.byte_length as u64 + 1)
+                        .read_to_end(&mut bytes)?;
+                    Ok(bytes)
+                },
+                &mut commands,
+            )?;
+            check_diagnostics(&commands)?;
+            let actual = fingerprint(&mut bytes.as_slice(), Some(cancellation))?;
+            if bytes.len() != layout.byte_length
+                || actual.bytes != reference.packed_bytes
+                || actual.sha256 != reference.sha256
+            {
+                return Err(Failure::new(
+                    "raw_verification_failed",
+                    "The decoded RAW data differs from its layout or the reference frame.",
+                ));
+            }
+            source.identity.recheck(cancellation)?;
+            Ok(NativeRawFrame {
+                stream_index: index.stream_index,
+                frame_number: number,
+                layout,
+                sha256: actual.sha256,
+                bytes,
+            })
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub fn preview_png(
+        &self,
+        source: &MediaSource,
+        index: &FrameIndex,
+        number: usize,
+        quality: PreviewQuality,
+        cancellation: &Cancellation,
+    ) -> Result<PreviewPng> {
+        let frame = indexed_frame(source, index, number)?;
+        let (input, output) = dimensions(frame, quality)?;
+        let guard = guard_source_read(&source.identity.path);
+        source.identity.recheck(cancellation)?;
+
+        let (width, height) = output;
+        let mut filter = format!("select=eq(n\\,{})", number - 1);
+        if input != output {
+            filter.push_str(&format!(",scale={width}:{height}"));
+        }
+        let mut arguments = frame_input_args(source, index.stream_index, Some(MAX_INPUT_PIXELS));
+        arguments.extend(args(&["-vf"]));
+        arguments.push(filter.into());
+        arguments.extend(args(&[
+            "-frames:v",
+            "1",
+            "-fps_mode",
+            "passthrough",
+            "-noautoscale",
+            "-c:v",
+            "png",
+            "-compression_level",
+            "3",
+            "-threads:v",
+            "1",
+            "-pix_fmt",
+            "rgba",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ]));
+        let mut commands = Vec::new();
+        let result = (|| {
+            let bytes = run(
+                &self.ffmpeg,
+                &self.temp,
+                &arguments,
+                cancellation,
+                Some(PROBE_TIMEOUT),
+                |reader| read_png(reader, output),
+                &mut commands,
+            )?;
+            check_diagnostics(&commands)?;
+            source.identity.finish_read(guard, cancellation)?;
+            Ok(PreviewPng {
+                stream_index: index.stream_index,
+                frame_number: number,
+                quality,
+                width,
+                height,
+                bytes,
+            })
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    fn execute_text(
+        &self,
+        executable: &Path,
+        arguments: &[OsString],
+        cancellation: &Cancellation,
+        commands: &mut Vec<CommandRecord>,
+    ) -> Result<String> {
+        text_output(executable, &self.temp, arguments, cancellation, commands)
+    }
+}
+
+fn indexed_frame<'a>(
+    source: &MediaSource,
+    index: &'a FrameIndex,
+    number: usize,
+) -> Result<&'a Frame> {
+    if source.identity.sha256 != index.source_sha256 || index.tool_version != VERSION {
+        return Err(Failure::new(
+            "index_mismatch",
+            "The frame index does not match the media or tool version.",
+        ));
+    }
+    index.frame_for_decode(number)
+}
+
+fn native_frame_args(
+    source: &MediaSource,
+    stream_index: u32,
+    number: usize,
+    pixel_format: &str,
+    max_pixels: Option<u64>,
+) -> Vec<OsString> {
+    let mut arguments = frame_input_args(source, stream_index, max_pixels);
+    arguments.extend(args(&["-vf"]));
+    arguments.push(format!("select=eq(n\\,{})", number - 1).into());
+    arguments.extend(args(&[
+        "-frames:v",
+        "1",
+        "-fps_mode",
+        "passthrough",
+        "-noautoscale",
+        "-c:v",
+        "rawvideo",
+        "-threads:v",
+        "1",
+        "-pix_fmt",
+    ]));
+    arguments.push(format!("+{pixel_format}").into());
+    arguments
+}
+
+fn frame_input_args(
+    source: &MediaSource,
+    stream_index: u32,
+    max_pixels: Option<u64>,
+) -> Vec<OsString> {
+    let mut arguments = input_args();
+    arguments.extend(args(&[
+        "-nostdin",
+        "-xerror",
+        "-filter_threads",
+        "1",
+        "-noautorotate",
+    ]));
+    if let Some(max_pixels) = max_pixels {
+        arguments.extend(args(&["-max_pixels"]));
+        arguments.push(max_pixels.to_string().into());
+    }
+    arguments.extend(args(&["-i"]));
+    arguments.push(source.identity.path.as_os_str().to_owned());
+    arguments.extend(args(&["-map"]));
+    arguments.push(format!("0:{stream_index}").into());
+    arguments
+}
+
+fn locate(
+    directory: &Path,
+    temp: &Path,
+    name: &str,
+    expected_hash: &str,
+    cancellation: &Cancellation,
+) -> Result<PathBuf> {
+    let executable =
+        local_path(&directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))?;
+    if executable.parent() != Some(directory) || !executable.is_file() {
+        return Err(Failure::new(
+            "invalid_tool_path",
+            "The media executable redirects outside the selected tool directory.",
+        ));
+    }
+    if fingerprint(&mut File::open(&executable)?, Some(cancellation))?.sha256 != expected_hash {
+        return Err(Failure::new(
+            "tool_checksum_mismatch",
+            format!("{name} does not match the pinned development build."),
+        ));
+    }
+    let mut commands = Vec::new();
+    let version = text_output(
+        &executable,
+        temp,
+        &args(&["-version"]),
+        cancellation,
+        &mut commands,
+    )
+    .map_err(|error| error.with_commands(commands))?;
+    let mut words = version.split_whitespace();
+    if words.next() != Some(name)
+        || words.next() != Some("version")
+        || words.next() != Some(VERSION)
+    {
+        return Err(Failure::new(
+            "tool_version_mismatch",
+            format!("{name} reported an unexpected build version."),
+        ));
+    }
+    Ok(executable)
+}
+
+fn text_output(
+    executable: &Path,
+    temp: &Path,
+    arguments: &[OsString],
+    cancellation: &Cancellation,
+    commands: &mut Vec<CommandRecord>,
+) -> Result<String> {
+    let bytes = run(
+        executable,
+        temp,
+        arguments,
+        cancellation,
+        Some(PROBE_TIMEOUT),
+        capture,
+        commands,
+    )?;
+    String::from_utf8(bytes).map_err(|error| Failure::new("tool_output_invalid", error.to_string()))
+}
+
+fn check_diagnostics(commands: &[CommandRecord]) -> Result<()> {
+    if commands
+        .last()
+        .is_some_and(|record| !record.stderr.trim().is_empty())
+    {
+        return Err(Failure::new(
+            "media_decode_reported_error",
+            "The media tool reported decoding errors.",
+        ));
+    }
+    Ok(())
+}
+
+fn listed<'a>(output: &str, names: &[&'a str]) -> Vec<&'a str> {
+    names
+        .iter()
+        .copied()
+        .filter(|name| {
+            output
+                .lines()
+                .filter_map(|line| line.split_whitespace().nth(1))
+                .any(|aliases| aliases.split(',').any(|alias| alias == *name))
+        })
+        .collect()
+}
+
+fn describe_stream(details: Value) -> Result<Stream> {
+    let index = details["index"]
+        .as_u64()
+        .and_then(|index| index.try_into().ok())
+        .ok_or_else(|| {
+            Failure::new(
+                "stream_index_invalid",
+                "The media tool did not return a valid stream index.",
+            )
+        })?;
+    let kind = match details["codec_type"].as_str() {
+        Some("video") if details["disposition"]["attached_pic"].as_u64() == Some(1) => {
+            StreamKind::AttachedPicture
+        }
+        Some("video") => StreamKind::Video,
+        Some("audio") => StreamKind::Audio,
+        Some("subtitle") => StreamKind::Subtitle,
+        Some("attachment") => StreamKind::Attachment,
+        Some("data") => StreamKind::Data,
+        _ => StreamKind::Unknown,
+    };
+    Ok(Stream {
+        index,
+        kind,
+        codec: details["codec_name"].as_str().map(str::to_owned),
+        time_base: details["time_base"].as_str().and_then(TimeBase::parse),
+        language: details["tags"]["language"].as_str().map(str::to_owned),
+        title: details["tags"]["title"].as_str().map(str::to_owned),
+        details,
+    })
+}
+
+fn parse_hash(report: &str) -> Result<(u64, String)> {
+    let invalid = || {
+        Failure::new(
+            "frame_hash_invalid",
+            "Expected exactly one decoded frame hash.",
+        )
+    };
+    let mut records = report
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty());
+    let mut record = records
+        .next()
+        .ok_or_else(invalid)?
+        .split(',')
+        .map(str::trim);
+    let bytes = record
+        .nth(4)
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|&bytes| bytes > 0)
+        .ok_or_else(invalid)?;
+    let hash = record
+        .next()
+        .filter(|value| value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or_else(invalid)?;
+    if record.next().is_some() || records.next().is_some() {
+        return Err(invalid());
+    }
+    Ok((bytes, hash.into()))
+}
