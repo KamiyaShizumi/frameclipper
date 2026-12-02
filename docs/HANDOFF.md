@@ -4,7 +4,7 @@
 
 ## 清理与复用
 
-移除了旧音频工具专用源码、测试、Cargo 清单与锁文件及旧构建产物。将进程执行、取消、受限诊断输出和流式指纹迁入 `prototype/`，复用项目内已核验的 Rust、Binutils 和 FFmpeg/FFprobe。早期音频规范可在既有本地提交历史查验。中央登记覆盖上级工作区，Frame Clipper 尚无独立登记与已发放的专属美术包；候选审查参考中央共同美术规范 4.2.0。
+移除了旧音频工具专用源码、测试、Cargo 清单与锁文件及旧构建产物。将进程执行、取消、受限诊断输出和流式指纹迁入媒体后端（现位于 `backend/`），复用项目内已核验的 Rust、Binutils 和 FFmpeg/FFprobe。早期音频规范可在既有本地提交历史查验。中央登记覆盖上级工作区，Frame Clipper 尚无独立登记与已发放的专属美术包；候选审查参考中央共同美术规范 4.2.0。
 
 ## 原型和验证
 
@@ -13,7 +13,7 @@
 - 视频集成用例由 FFmpeg 即时合成，包含 VFR、B 帧、非零视频起始时间和独立音轨。Windows 10 上通过 3 项单元测试及 1 项视频集成测试，验证重复及缺失时间、首尾包含、音视频流选择、源变化与取消。指定帧的像素哈希与独立顺序解码一致。
 - Clippy 全目标检查通过。用 CFR FFV1 夹具运行命令行 `range`，从 0.250 秒映射到第 2 帧，至第 4 帧得到 3 帧。
 - 用户已选定 A01。正式 PNG 和含七种尺寸的 ICO 已交付，Windows 10 逐层加载成功。[图标材料](../art/icons/README.md)
-- Antigravity 可开始模拟前端开发。已提供 v1 类型契约、可运行的模拟适配器、合成预览图和六项交互验证。接入真实媒体服务和最终技术栈作为后续联合工作。[前端开发交接](../handoff/frontend-v1/README.md)
+- Antigravity 可开始模拟前端开发。已提供 v1 类型契约、可运行的模拟适配器、合成预览图和六项交互验证。接入真实媒体服务和最终技术栈作为后续联合工作。[前端开发交接](../contracts/v1/README.md)
 
 ## 固定开发构建
 
@@ -28,7 +28,7 @@
 
 该构建标记 `--enable-gpl --enable-version3`，用于本地原型。完整选项可通过 `-version` 获取。发布前需落实最终构建匹配的对应源码、配置、许可证、第三方声明及格式回归。[FFmpeg 下载页](https://ffmpeg.org/download.html) / [Gyan 构建页](https://www.gyan.dev/ffmpeg/builds/) / [FFmpeg 许可说明](https://ffmpeg.org/legal.html)
 
-项目内 GNU 环境用现有本地 Cargo 缓存编译，并将已验证的 Binutils 与 Rust GNU 自包含工具目录加入当前进程 PATH。测试入口为 `cargo test --locked --manifest-path prototype/Cargo.toml -- --include-ignored`，其中 `FC_TEST_MEDIA_BIN` 选定上述构建。正式桌面技术栈待联合评估，持久索引、预览、静帧和视频文件导出、提交恢复及 Windows 11 和安装/卸载验收待开发。
+项目内 GNU 环境用现有本地 Cargo 缓存编译，并将已验证的 Binutils 与 Rust GNU 自包含工具目录加入当前进程 PATH。测试入口为 `cargo test --locked --manifest-path backend/Cargo.toml -- --include-ignored`，其中 `FC_TEST_MEDIA_BIN` 选定上述构建。正式桌面技术栈待联合评估，持久索引、预览、静帧和视频文件导出、提交恢复及 Windows 11 和安装/卸载验收待开发。
 
 ## 2026-12-01 首轮前端构建与真实预览准备
 
@@ -45,7 +45,7 @@
 - **补充 `frame_format_changed` 本地化**：已在 `zh-CN.ts` 与 `en.ts` 的 `formatNotice` 中补充目标帧前画面格式变化的结构化错误文案。
 - **真实预览 `local_handle` 解析与资源释放**：新增 `PreviewHandleResolver` 接口与默认 `blob:` 释放实现，[PreviewViewport.tsx](../frontend/src/components/PreviewViewport.tsx) 支持 `local_handle` 渲染，[App.tsx](../frontend/src/App.tsx) 在切换预览、丢弃迟到回复、切换流及卸载时及时释放过期句柄，并修复了时间线点击重复触发预览请求的问题。
 - **长媒体分页索引与连续导航**：新增 [indexStore.ts](../frontend/src/core/indexStore.ts)（默认 `2000` 帧分页窗口），在步进、首末帧跳转、跳转弹窗与播放时按需加载对应分页，并在 [FrameTimeline.tsx](../frontend/src/components/FrameTimeline.tsx) 提供多页翻页控件。
-- **复验结果**：`frontend/` 下 `npm.cmd run typecheck` 通过、`npm.cmd test`（4 个测试文件、17 项单元与集成测试）全部通过、`npm.cmd run build` 成功生成 `frontend/dist/`，`handoff/frontend-v1/mock.test.mjs` 6 项测试通过。
+- **复验结果**：`frontend/` 下 `npm.cmd run typecheck` 通过、`npm.cmd test`（4 个测试文件、17 项单元与集成测试）全部通过、`npm.cmd run build` 成功生成 `frontend/dist/`，`contracts/v1/mock.test.mjs` 6 项测试通过。
 
 ## 2026-12-01 首次本地构建
 
@@ -54,7 +54,7 @@
 - 在 Windows 10 22H2（19045）运行落盘后的优化版后端。合成样本的 `00:00:00.250` 至第 4 帧解析为第 2 至 4 帧，共 3 帧。第 2 帧的 160 × 96 PNG 解码后与 FFmpeg 顺序解码所得 RGBA 逐字节一致，源文件 SHA-256 未变化。
 - 构建清单 `.agent-work/first-build-20261201/build-manifest.json` 记录 Git HEAD、工作树状态、来源快照、产物和固定工具的 SHA-256，以及测试结果。源文件快照采集于 2026-12-01 12:31:38 UTC，产物验证完成于 12:35:10 UTC（ISO 周 `2026.49`）。
 - 在项目根目录运行 `python.exe -m http.server 4173 --bind 127.0.0.1 --directory .agent-work/first-build-20261201/frontend` 可本地预览前端。后端命令通过 `frame-clipper-prototype.exe --help` 查看，TOOL_DIR 使用 FFMPEG_9_1_ESSENTIALS_BIN 指向的已校验共享目录。
-- 复现前端时在 `frontend/` 运行 `npm.cmd run build -- --outDir <新产物目录>`。后端沿用项目内 Rust、GNU Binutils 及 Cargo 缓存，在当前进程设置 `RUSTFLAGS='-C link-self-contained=yes'`，以 `cargo --config .agent-work/tools/rust/local-relay.toml build --offline --locked --release --target x86_64-pc-windows-gnu --manifest-path prototype/Cargo.toml` 编译。
+- 复现前端时在 `frontend/` 运行 `npm.cmd run build -- --outDir <新产物目录>`。后端沿用项目内 Rust、GNU Binutils 及 Cargo 缓存，在当前进程设置 `RUSTFLAGS='-C link-self-contained=yes'`，以 `cargo --config .agent-work/tools/rust/local-relay.toml build --offline --locked --release --target x86_64-pc-windows-gnu --manifest-path backend/Cargo.toml` 编译。
 - 本轮构建范围为可独立验证的前端和媒体原型。依据 [架构决策草案](ARCHITECTURE.md)，桌面宿主仍在评估，真实媒体接入、统一四段软件版本、Unpack 和 Install 交付及 Windows 11 验收待后续集成。
 
 ## 2026-12-01 WebView2 联审材料与原生静帧验证
@@ -66,10 +66,10 @@
 
 ## 2026-12-01 Antigravity WebView2 联审与桥接适配
 
-- **WebView2 探针独立复验通过**：在 Windows 10 22H2 x64（`10.0.19045`）复跑 `prototype/windows-webview2/run.py`，`160 × 96`（`total_ms=4834`，`transfer_and_decode_ms=22`）与 `1920 × 1080`（`total_ms=7754`，`transfer_and_decode_ms=150`）均以 `exit_code: 0` 通过，源样本哈希与 `runtime/` 目录检查均正常。[架构决策与桥接契约](ARCHITECTURE.md#2026-12-01-前端联审结论与-webview2-桥接契约-v1)
+- **WebView2 探针独立复验通过**：在 Windows 10 22H2 x64（`10.0.19045`）复跑 `desktop/windows/probe/run.py`，`160 × 96`（`total_ms=4834`，`transfer_and_decode_ms=22`）与 `1920 × 1080`（`total_ms=7754`，`transfer_and_decode_ms=150`）均以 `exit_code: 0` 通过，源样本哈希与 `runtime/` 目录检查均正常。[架构决策与桥接契约](ARCHITECTURE.md#2026-12-01-前端联审结论与-webview2-桥接契约-v1)
 - **前端桥接与取消语义已就绪**：新增 [webview2Transport.ts](../frontend/src/core/webview2Transport.ts) 与 [hostBootstrap.ts](../frontend/src/core/hostBootstrap.ts)，并在 [main.tsx](../frontend/src/main.tsx) 与 [App.tsx](../frontend/src/App.tsx) 接入 `window.__FRAME_CLIPPER_HOST__` 引导、旧预览请求自动 `cancelPreview` 通知、只读共享缓冲 `releaseBuffer` 及上限淘汰（`maxPendingSharedBuffers = 4`）。
 - **新增后端错误码本地化**：已在 `zh-CN.ts` 与 `en.ts` 补充 `raw_layout_unsupported`、`preview_cancelled` 与 `rpc_timeout` 文案，保持 `frontend/src` 内 `U+00B7` 为 0 处。
-- **验证结果**：`frontend/` 下 `npm.cmd run typecheck` 通过、`npm.cmd test`（5 个测试文件、22 项单元与集成测试，含 `webview2Transport.test.ts` 5 项）全部通过、`npm.cmd run build` 成功、`handoff/frontend-v1/mock.test.mjs` 6 项测试通过。
+- **验证结果**：`frontend/` 下 `npm.cmd run typecheck` 通过、`npm.cmd test`（5 个测试文件、22 项单元与集成测试，含 `webview2Transport.test.ts` 5 项）全部通过、`npm.cmd run build` 成功、`contracts/v1/mock.test.mjs` 6 项测试通过。
 - **下一步联合里程碑**：请 Codex 侧在 WebView2 桌面宿主注入 `window.__FRAME_CLIPPER_HOST__ = { protocol_version: 1, bridge: "webview2-v1" }` 并对接真实媒体服务（`openMedia`、`listDirectory`、分页 `getIndex`、`requestPreview` + `PostSharedBufferToScript`、`cancelPreview`），共同联调实际媒体文件选择、索引复用与连续逐帧定位。
 
 ## 2026-12-02 项目接管与 Windows 开发版
@@ -81,7 +81,7 @@
 
 ## 2026-12-02 界面、性能与磁盘迭代
 
-- `0.0.0.007` 是当前通过验证的 Windows x64 开发包。预览在宽窗口中获得更多空间，窄窗口将两块面板上下排列。时间线保留帧时长比例，只挂载当前可见范围及邻近帧。支持键盘调整面板宽度。UI 使用 A01 的 128 px 已有预览和 5 个 WOFF2 字体资源，中文使用系统字体回退。[A01 图标与批准记录](../art/icons/README.md) [Apple 窗口布局参考](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos/)
+- `0.0.0.007` 通过当轮 Windows x64 开发包验收。预览在宽窗口中获得更多空间，窄窗口将两块面板上下排列。时间线保留帧时长比例，只挂载当前可见范围及邻近帧。支持键盘调整面板宽度。UI 使用 A01 的 128 px 已有预览和 5 个 WOFF2 字体资源，中文使用系统字体回退。[A01 图标与批准记录](../art/icons/README.md) [Apple 窗口布局参考](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos/)
 - 索引预先计算格式稳定区间，复用重复帧类型和像素格式字串。Windows 进程在可取得兼容只读句柄时，每次预览只读一次完整源文件以校验摘要。WebView2 宿主用 128 KiB 缓冲分段传输 PNG。开发包对 FFmpeg 和 FFprobe 使用 NTFS 透明压缩，两个工具的逻辑内容与固定 SHA-256 一致。[媒体接口说明](API.md#windows-开发版桌面桥接)
 - `0.0.0.006` 的窄窗口截图发现预览高度计算错误。`0.0.0.007` 修复并加入两个实际窗口的验收，确认 1240 × 780 和 780 × 620 都正常显示视频，宽窗口可用键盘调整分隔条，第二次启动后恢复语言设置。通过多段 PNG 传输、真实索引分页、取消和源文件变化检查。22 项前端测试、6 项模拟契约测试、8 项 Rust 测试及 Clippy 通过。
 

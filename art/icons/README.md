@@ -22,6 +22,6 @@
 
 已抽查浅色和深色背景上的 16 至 64 px 实际尺寸。A03 的琥珀圆环、B02 的橙色轮廓和 C01 的银色拨轮在 16 px 仍可分辨。B01 的表情和 C02 的按键细节在该尺寸趋于合并，获选后可评估小尺寸优化。
 
-制作采用 SPEC.md 1.2 的视频定位语义及千禧风格，参考居中构图、清晰轮廓和小尺寸可辨性原则。[Apple HIG App icons](https://developer.apple.com/design/human-interface-guidelines/app-icons) / [微软 Windows 应用图标指南](https://learn.microsoft.com/en-us/windows/apps/design/iconography/app-icon-design)
+制作采用 [SPEC.md 的图标规范](../../SPEC.md#36-icon-与配套美术资源codex--imagegen-专项任务)中的视频定位语义及千禧风格，参考居中构图、清晰轮廓和小尺寸可辨性原则。[Apple HIG App icons](https://developer.apple.com/design/human-interface-guidelines/app-icons) / [微软 Windows 应用图标指南](https://learn.microsoft.com/en-us/windows/apps/design/iconography/app-icon-design)
 
 记录的来源为内置 ImageGen。提示词采用原创形状，输入中无第三方图像或商标素材。安装及卸载入口、任务栏、高 DPI 行为以及公开发行前的权利审查待实际集成和验收。

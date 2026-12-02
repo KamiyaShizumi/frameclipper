@@ -29,11 +29,11 @@ Codex 负责媒体链路、后端安全、验证和美术候选。Antigravity �
 
 供联席评审的集成方式是由宿主持有 `Tools`、源快照和索引，结构化消息沿用 v1 的请求 ID、源修订、全局流号和预览质量。只读缓冲附带这些标识，Antigravity 的适配器将 PNG 转为现有 `local_handle` 使用的 Blob URL，由现有视口负责过期释放。前端入口、接口版本、旧请求取消、缓冲数量上限以及运行时分发由双方确认。量产依赖须通过正式来源锁定，探针复用本机 SDK 仅作为验证依据。
 
-从项目根目录执行 `python.exe prototype/windows-webview2/run.py`，追加 `--frame-size 1920x1080` 验证大帧。探针复用首次组件构建和项目内固定 FFmpeg，结果保存于 `.agent-work/webview2-probe-*/result.json`。共享仓库按 `INST.md` 在 `main` 协作，本轮避开前端实现文件。
+从项目根目录执行 `python.exe desktop/windows/probe/run.py`，追加 `--frame-size 1920x1080` 验证大帧。探针复用首次组件构建和项目内固定 FFmpeg，结果保存于 `.agent-work/webview2-probe-*/result.json`。正常开发包的构建与验收见 [Windows 构建说明](BUILD.md)。
 
 ## 2026-12-01 前端联审结论与 WebView2 桥接契约 v1
 
-Antigravity 已在 Windows 10 22H2 x64（`10.0.19045`）独立复跑 `prototype/windows-webview2/run.py`，`160 × 96` 与 `1920 × 1080` 均以 `exit_code: 0` 通过（Runtime `151.0.4129.72`，SDK `1.0.2903.40`，源样本哈希未变且各自建立独立 `runtime/` 目录）：
+Antigravity 已在 Windows 10 22H2 x64（`10.0.19045`）独立复跑 `desktop/windows/probe/run.py`，`160 × 96` 与 `1920 × 1080` 均以 `exit_code: 0` 通过（Runtime `151.0.4129.72`，SDK `1.0.2903.40`，源样本哈希未变且各自建立独立 `runtime/` 目录）：
 
 | 样本 | PNG 字节 | 控制器启动 | React 挂载（累计） | 后端 CLI | 传输与解码 | 总耗时 | 结果记录 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |

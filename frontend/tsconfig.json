@@ -18,8 +18,8 @@
     "types": ["vitest/globals", "@testing-library/jest-dom"],
     "baseUrl": ".",
     "paths": {
-      "@contract": ["../handoff/frontend-v1/contract.ts"],
-      "@mock": ["../handoff/frontend-v1/mock.d.mts"]
+      "@contract": ["../contracts/v1/contract.ts"],
+      "@mock": ["../contracts/v1/mock.d.mts"]
     }
   },
   "include": ["src"]

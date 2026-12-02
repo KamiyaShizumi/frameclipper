@@ -1,6 +1,6 @@
-# Antigravity 前端开发交接
+# 前端接口契约 v1
 
-从这里开始 Frame Clipper 的前端开发。A01 图标已获用户选定，接口与模拟数据可用于制作和验证双面板、时间线、逐帧操作、自绘路径选择、预检确认和任务队列。可先在模拟环境完成交互，再按共同确认的桌面技术栈接入真实媒体服务。
+本目录保存前端与桌面宿主共享的类型、模拟适配器及合成预览夹具。浏览器开发模式可用模拟数据验证双面板、时间线、逐帧操作、路径选择、预检确认和任务队列。
 
 ## 工程入口
 
@@ -13,20 +13,20 @@
 | [mock.mjs](mock.mjs) 和 [mock.d.mts](mock.d.mts) | 框架无关的模拟适配器，可在浏览器开发环境或 Node 运行 |
 | [A01 PNG](../../art/icons/approved/frame-clipper.png) 和 [Windows ICO](../../art/icons/approved/frame-clipper.ico) | 前端、应用窗口及安装入口使用的正式资源 |
 
-在同一项目的 `main` 工作树读取当前规范和本交接包。Antigravity 负责窗口、布局、字体、组件、交互状态、动画、无障碍及本地化。双方对契约、依赖锁和共享构建配置串行修改。以 [ARCHITECTURE.md](../../docs/ARCHITECTURE.md) 的 Windows 10 原型验证共同确定最终桌面技术栈。
+契约与调用方在同一项目的 `main` 分支维护。真实桌面接口、消息格式和功能覆盖见 [媒体接口说明](../../docs/API.md#windows-开发版桌面桥接)。
 
 ## 运行模拟接口
 
 项目根目录执行以下命令。测试使用 Node 24.12.0，模拟器可直接导入，无需安装包或启动服务。
 
 ```powershell
-node --test handoff/frontend-v1/mock.test.mjs
+node --test contracts/v1/mock.test.mjs
 ```
 
 可从自绘目录选择器连接下面这条流程。示例用一个固定媒体文件和两个视频流覆盖切换和定位，用开发用的四张合成图模拟预览。路径、导出、编号、任务和验证状态均为模拟，前端应明确标示“模拟数据”。
 
 ```js
-import { createMockTransport, fixtureOutputDirectory } from "./handoff/frontend-v1/mock.mjs";
+import { createMockTransport, fixtureOutputDirectory } from "./contracts/v1/mock.mjs";
 
 const mediaPort = createMockTransport({ partialIndex: true });
 const listing = await mediaPort.listDirectory("C:\\FrameClipperFixtures");
@@ -72,4 +72,4 @@ const plan = await mediaPort.planExport({
 
 ## 连接真实后端的边界
 
-当前真实原型可探测媒体、索引、定位、计算范围与像素哈希。持续播放的资源传输、应用数据路径、真实导出和任务事件、持久设置及存储清理、系统剪贴板和文件管理器等待在最终桌面方案中接入。画面和任务状态必须以适配器返回的数据为准；解码、编码策略、时间映射、导出编号和验证在真实后端执行。安装器、卸载器以及 Windows 10/11 桌面资源入口留待构建集成验收。
+Windows 宿主已接入路径浏览、打开媒体、索引、预览、取消和设置。真实静帧文件导出、视频片段导出及相应任务事件仍在开发。测试预检和队列时使用模拟适配器，画面与任务状态均以当前适配器的返回值为准。

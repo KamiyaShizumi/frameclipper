@@ -1,6 +1,6 @@
 # Frame Clipper — INST.md
 
-版本：1.2 · 正式项目启动指令
+版本：1.2（正式项目启动指令）
 适用对象：Codex、Antigravity 及项目维护者
 配套规范：[SPEC.md](SPEC.md)
 

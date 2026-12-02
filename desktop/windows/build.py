@@ -19,6 +19,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 WORK = ROOT / ".agent-work"
 BUILDS = WORK / "desktop-build"
+VERSION_PATTERN = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]{3})")
+RUST_TARGET = "x86_64-pc-windows-gnu"
+BACKEND = ROOT / "backend"
 MEDIA_VERSION = "9.1-essentials_build-www.gyan.dev"
 MEDIA_HASHES = {
     "ffmpeg.exe": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
@@ -41,7 +44,14 @@ def run(args, *, cwd=ROOT, env=None, **kwargs):
 
 def reserve_version():
     state = BUILDS / "version.json"
-    major, minor, patch, number = json.loads(state.read_text(encoding="utf-8")) if state.exists() else (0, 0, 0, 0)
+    local_version = tuple(json.loads(state.read_text(encoding="utf-8"))) if state.exists() else (0, 0, 0, 0)
+    tags = run(["git", "tag", "--list", "v*"], capture_output=True, text=True).stdout.splitlines()
+    tagged_versions = [
+        tuple(map(int, match.groups()))
+        for tag in tags
+        if (match := VERSION_PATTERN.fullmatch(tag[1:]))
+    ]
+    major, minor, patch, number = max([local_version, *tagged_versions])
     if number == 999:
         patch, number = patch + 1, 0
     number += 1
@@ -66,14 +76,22 @@ def snapshot():
 def compile_build(package, version, staging):
     tools = WORK / "tools"
     rust = tools / "rust"
-    cargo_home = rust / "cargo"
+    local_cargo_home = rust / "cargo"
+    local_rust = (local_cargo_home / "bin/cargo.exe").is_file()
     temp = staging / "compile"
     temp.mkdir()
-    env = dict(os.environ, CARGO_HOME=str(cargo_home), RUSTUP_HOME=str(rust / "rustup"),
-               TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp), RUSTFLAGS="-C link-self-contained=yes")
-    env["PATH"] = str(cargo_home / "bin") + os.pathsep + env["PATH"]
-    sysroot = Path(run([cargo_home / "bin/rustc.exe", "--print", "sysroot"], env=env, capture_output=True, text=True).stdout.strip())
-    compiler_paths = (tools / "binutils/bin", sysroot / "lib/rustlib/x86_64-pc-windows-gnu/bin/self-contained")
+    env = dict(os.environ, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp), RUSTFLAGS="-C link-self-contained=yes")
+    if local_rust:
+        env.update(CARGO_HOME=str(local_cargo_home), RUSTUP_HOME=str(rust / "rustup"))
+        env["PATH"] = str(local_cargo_home / "bin") + os.pathsep + env["PATH"]
+    else:
+        env.setdefault("CARGO_HOME", str(WORK / "cargo-home"))
+    cargo = shutil.which("cargo.exe", path=env["PATH"])
+    rustc = shutil.which("rustc.exe", path=env["PATH"])
+    if not cargo or not rustc:
+        raise RuntimeError(f"Install the Rust {RUST_TARGET} toolchain or make it available on PATH.")
+    sysroot = Path(run([rustc, "--print", "sysroot"], env=env, capture_output=True, text=True).stdout.strip())
+    compiler_paths = (tools / "binutils/bin", sysroot / f"lib/rustlib/{RUST_TARGET}/bin/self-contained")
     env["PATH"] = os.pathsep.join([*(str(path) for path in compiler_paths), env["PATH"]])
 
     media = Path(os.environ.get("FFMPEG_9_1_ESSENTIALS_BIN", tools / "ffmpeg/ffmpeg-9.1-essentials_build/bin"))
@@ -114,9 +132,14 @@ def compile_build(package, version, staging):
     if not npm:
         raise RuntimeError("The existing Node/npm installation was not found.")
     run([npm, "run", "build", "--", "--outDir", str(package / "www")], cwd=ROOT / "frontend", env=env)
-    run([cargo_home / "bin/cargo.exe", "--config", rust / "local-relay.toml", "build", "--offline", "--locked",
-         "--release", "--target", "x86_64-pc-windows-gnu", "--manifest-path", ROOT / "prototype/Cargo.toml"], env=env)
-    shutil.copy2(ROOT / "prototype/target/x86_64-pc-windows-gnu/release/frame-clipper-prototype.exe",
+    cargo_args = [cargo, "build", "--locked", "--release", "--target", RUST_TARGET,
+                  "--manifest-path", BACKEND / "Cargo.toml", "--target-dir", BACKEND / "target"]
+    relay = rust / "local-relay.toml"
+    if local_rust and relay.is_file():
+        cargo_args[1:1] = ["--config", relay]
+        cargo_args.append("--offline")
+    run(cargo_args, env=env)
+    shutil.copy2(BACKEND / f"target/{RUST_TARGET}/release/frame-clipper-prototype.exe",
                  package / "FrameClipper.Media.exe")
 
     metadata = temp / "AssemblyInfo.cs"
@@ -192,7 +215,7 @@ def package_files(package):
 def retire_clean_package(previous):
     version = previous["version"]
     old = BUILDS / version / "FrameClipper-Unpack-x64"
-    if not re.fullmatch(r"\d+\.\d+\.\d+\.\d{3}", version) or not old.is_dir():
+    if not VERSION_PATTERN.fullmatch(version) or not old.is_dir():
         return
     if old.resolve(strict=True) != old.absolute():
         return
@@ -217,7 +240,7 @@ def retire_clean_package(previous):
     print(f"retired_clean_package={old}", flush=True)
 
 
-def accept_candidate(version, package, staging, manifest):
+def accept_candidate(version, package, staging, manifest, *, keep_previous=False):
     if package_files(package) != manifest["files_sha256"]:
         raise RuntimeError("The candidate package no longer matches its build manifest.")
     verify_build(package, staging)
@@ -230,7 +253,7 @@ def accept_candidate(version, package, staging, manifest):
     marker = BUILDS / "latest.next"
     write_json(marker, {"version": version, "package": f"{version}/FrameClipper-Unpack-x64"})
     marker.replace(latest)
-    if previous and previous.get("version") != version:
+    if previous and previous.get("version") != version and not keep_previous:
         try:
             retire_clean_package(previous)
         except (OSError, ValueError, KeyError, TypeError) as error:
@@ -239,15 +262,19 @@ def accept_candidate(version, package, staging, manifest):
 
 def main():
     parser = ArgumentParser(description="Build and verify a local Windows x64 Frame Clipper package.")
-    parser.add_argument("--compile-only", action="store_true", help="Build the candidate without updating the latest verified build.")
-    parser.add_argument("--verify-candidate", metavar="VERSION", help="Verify a compiled candidate using a normal Windows desktop session.")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--compile-only", action="store_true", help="Build the candidate without updating the latest verified build.")
+    action.add_argument("--verify-candidate", metavar="VERSION", help="Verify a compiled candidate using a normal Windows desktop session.")
+    parser.add_argument("--keep-previous", action="store_true", help="Keep the previous verified package for migration rollback.")
     args = parser.parse_args()
+    if args.compile_only and args.keep_previous:
+        parser.error("--keep-previous applies during verification.")
     BUILDS.mkdir(parents=True, exist_ok=True)
     with (BUILDS / "builder.lock").open("a+b") as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         version = args.verify_candidate or reserve_version()
-        if not re.fullmatch(r"\d+\.\d+\.\d+\.\d{3}", version):
+        if not VERSION_PATTERN.fullmatch(version):
             parser.error("The candidate version must have four segments.")
         staging = BUILDS / version
         package = staging / "FrameClipper-Unpack-x64"
@@ -259,7 +286,7 @@ def main():
                 raise RuntimeError("The verification script changed since this candidate was built.")
             if digest(HERE / "verify_worker.py") != manifest["source_sha256"]["desktop/windows/verify_worker.py"]:
                 raise RuntimeError("The media verification script changed since this candidate was built.")
-            accept_candidate(version, package, staging, manifest)
+            accept_candidate(version, package, staging, manifest, keep_previous=args.keep_previous)
             print(f"built={package}", flush=True)
             return
         staging.mkdir()
@@ -272,7 +299,7 @@ def main():
         manifest = {**info, **inputs, "files_sha256": package_files(package), "verified": False}
         write_json(staging / "manifest.json", manifest)
         if not args.compile_only:
-            accept_candidate(version, package, staging, manifest)
+            accept_candidate(version, package, staging, manifest, keep_previous=args.keep_previous)
         print(f"built={package}", flush=True)
 
 

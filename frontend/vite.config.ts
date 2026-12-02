@@ -15,8 +15,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@contract": path.resolve(projectRoot, "handoff/frontend-v1/contract.ts"),
-      "@mock": path.resolve(projectRoot, "handoff/frontend-v1/mock.mjs"),
+      "@contract": path.resolve(projectRoot, "contracts/v1/contract.ts"),
+      "@mock": path.resolve(projectRoot, "contracts/v1/mock.mjs"),
     },
   },
   test: {

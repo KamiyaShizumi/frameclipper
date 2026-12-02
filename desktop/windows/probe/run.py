@@ -20,7 +20,7 @@ def digest(path):
 
 def main():
     source = Path(__file__).resolve().parent
-    agent_work = (source.parents[1] / ".agent-work").resolve(strict=True)
+    agent_work = (source.parents[2] / ".agent-work").resolve(strict=True)
     ide = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/2022/BuildTools/Common7/IDE"
     parser = ArgumentParser(description="Test the Windows WebView2 host with the local component build.")
     parser.add_argument("--component-build", default="first-build-20261201", type=Path)

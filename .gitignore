@@ -1,9 +1,10 @@
 /.agent-work/
-/prototype/target/
-/node_modules/
+/backend/target/
+node_modules/
 /dist/
-/frontend/node_modules/
 /frontend/dist/
+__pycache__/
+*.py[cod]
 .env
 .env.*
 *.log
