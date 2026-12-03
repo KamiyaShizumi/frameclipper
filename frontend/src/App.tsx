@@ -348,12 +348,29 @@ export function App({
   const loadStreamIndexAndFirstFrame = useCallback(
     async (source: MediaSource, streamIndex: number, quality: "fit" | "original", options: MediaOperationOptions) => {
       options.onProgress?.({ phase: "indexing", frames: 0, percent: null });
-      await loadIndexPage(source, streamIndex, 1, options);
-      if (options.signal?.aborted) return;
-      options.onProgress?.({ phase: "preview", frames: 0, percent: null });
-      await requestFramePreview(source, streamIndex, { kind: "frame", number: 1 }, quality);
+      const stream = { source: source.source, stream_index: streamIndex };
+      const stopIndex = () => { void transport.cancelIndex?.(stream).catch(() => {}); };
+      options.signal?.addEventListener("abort", stopIndex, { once: true });
+      try {
+        const deadline = performance.now() + 120_000;
+        let page = await loadIndexPage(source, streamIndex, 1, options);
+        while (page.indexing && !page.frames.length && !options.signal?.aborted) {
+          if (performance.now() >= deadline) {
+            stopIndex();
+            throw { code: "rpc_timeout", details: { method: "getIndex" } };
+          }
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          if (options.signal?.aborted) return;
+          page = await loadIndexPage(source, streamIndex, 1, options);
+        }
+        if (options.signal?.aborted || !page.frames.length) return;
+        options.onProgress?.({ phase: "preview", frames: 0, percent: null });
+        await requestFramePreview(source, streamIndex, { kind: "frame", number: 1 }, quality);
+      } finally {
+        options.signal?.removeEventListener("abort", stopIndex);
+      }
     },
-    [loadIndexPage, requestFramePreview],
+    [loadIndexPage, requestFramePreview, transport],
   );
 
   const cancelMediaOperation = useCallback(() => {
@@ -430,6 +447,45 @@ export function App({
     },
     [loadStreamIndexAndFirstFrame, media, previewQuality, runMediaOperation],
   );
+
+  const indexingInBackground = indexPage?.indexing === true && mediaOperation === null;
+  const currentIndexStart = indexPage?.frames[0]?.number ?? 1;
+  const shownIndexFrames = indexPage?.frames.length ?? 0;
+  useEffect(() => {
+    if (!indexingInBackground || !media || activeStreamIndex === null) return;
+    const controller = new AbortController();
+    const generation = mediaGeneration.current;
+    const stream = { source: media.source, stream_index: activeStreamIndex };
+    let timer: ReturnType<typeof setTimeout>;
+    const update = async () => {
+      try {
+        const summary = await transport.getIndex({ ...stream, first: 1, limit: 1 }, { signal: controller.signal });
+        if (controller.signal.aborted || mediaGeneration.current !== generation) return;
+        const available = Math.min(indexPageSize, Math.max(0, summary.indexed_through - currentIndexStart + 1));
+        if (!summary.indexing || available > shownIndexFrames) {
+          const page = await transport.getIndex(
+            { ...stream, first: currentIndexStart, limit: indexPageSize }, { signal: controller.signal },
+          );
+          if (controller.signal.aborted || mediaGeneration.current !== generation) return;
+          setIndexPage((current) => current?.frames[0]?.number === currentIndexStart ? page : current);
+        } else {
+          setIndexPage((current) => current ? { ...summary, frames: current.frames } : current);
+        }
+        if (summary.indexing) timer = setTimeout(update, 950);
+      } catch (error) {
+        if (!controller.signal.aborted && mediaGeneration.current === generation) {
+          setIndexPage((current) => current ? { ...current, indexing: false } : current);
+          setStatusWarning(formatErrorNotice(error));
+        }
+      }
+    };
+    timer = setTimeout(update, 550);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeStreamIndex, currentIndexStart, formatErrorNotice, indexPageSize, indexingInBackground,
+    media, shownIndexFrames, transport]);
 
   const currentFrameNumber = preview?.frame.number ?? null;
 
@@ -755,6 +811,20 @@ export function App({
   const inspectedTask = inspectedTaskId ? (tasks[inspectedTaskId] ?? null) : null;
   const isMock = transport.mode === "mock";
   const filename = media ? (media.identity.path.split(/[\\/]/).at(-1) ?? media.identity.path) : null;
+  const visibleMediaProgress = mediaOperation ?? (indexingInBackground && indexPage && filename ? {
+    filename,
+    phase: "indexing" as const,
+    frames: indexPage.indexed_through,
+    percent: indexPage.progress_percent ?? null,
+  } : null);
+
+  const stopVisibleProgress = () => {
+    if (mediaOperation) cancelMediaOperation();
+    else if (media && activeStreamIndex !== null) {
+      void transport.cancelIndex?.({ source: media.source, stream_index: activeStreamIndex })
+        .catch((error) => setStatusWarning(formatErrorNotice(error)));
+    }
+  };
 
   return (
     <I18nContext.Provider value={{ locale: settings.locale, t }}>
@@ -782,31 +852,31 @@ export function App({
               onSelectVideoStream={(idx) => void handleSelectVideoStream(idx)}
             />
 
-            {mediaOperation && (
-              <section className="fc-media-progress" aria-label={t.mediaOpen[mediaOperation.phase]}>
+            {visibleMediaProgress && (
+              <section className="fc-media-progress" aria-label={t.mediaOpen[visibleMediaProgress.phase]}>
                 <div className="fc-media-progress__details">
                   <div className="fc-media-progress__row">
-                    <strong role="status">{t.mediaOpen[mediaOperation.phase]}</strong>
-                    <span aria-hidden="true" className="fc-mono">
-                      {mediaOperation.percent !== null ? t.mediaOpen.percent(mediaOperation.percent)
-                        : mediaOperation.frames > 0 ? t.mediaOpen.indexed(mediaOperation.frames) : null}
+                    <strong role="status">{t.mediaOpen[visibleMediaProgress.phase]}</strong>
+                    <span aria-hidden="true" className="fc-mono fc-media-progress__metrics">
+                      {visibleMediaProgress.frames > 0 && <span>{t.mediaOpen.indexed(visibleMediaProgress.frames)}</span>}
+                      {visibleMediaProgress.percent !== null && <span>{t.mediaOpen.percent(visibleMediaProgress.percent)}</span>}
                     </span>
                   </div>
                   <div
                     role="progressbar"
-                    aria-label={t.mediaOpen[mediaOperation.phase]}
+                    aria-label={t.mediaOpen[visibleMediaProgress.phase]}
                     aria-valuemin={0}
                     aria-valuemax={100}
-                    aria-valuenow={mediaOperation.percent ?? undefined}
-                    aria-valuetext={mediaOperation.percent !== null ? t.mediaOpen.percent(mediaOperation.percent)
-                      : mediaOperation.frames > 0 ? t.mediaOpen.indexed(mediaOperation.frames) : undefined}
-                    className={`fc-media-progress__track${mediaOperation.percent === null ? " fc-media-progress__track--indeterminate" : ""}`}
+                    aria-valuenow={visibleMediaProgress.percent ?? undefined}
+                    aria-valuetext={visibleMediaProgress.percent !== null ? t.mediaOpen.percent(visibleMediaProgress.percent)
+                      : visibleMediaProgress.frames > 0 ? t.mediaOpen.indexed(visibleMediaProgress.frames) : undefined}
+                    className={`fc-media-progress__track${visibleMediaProgress.percent === null ? " fc-media-progress__track--indeterminate" : ""}`}
                   >
-                    <span style={mediaOperation.percent === null ? undefined : { width: `${mediaOperation.percent}%` }} />
+                    <span style={visibleMediaProgress.percent === null ? undefined : { width: `${visibleMediaProgress.percent}%` }} />
                   </div>
-                  <span className="fc-media-progress__filename" title={mediaOperation.filename}>{mediaOperation.filename}</span>
+                  <span className="fc-media-progress__filename" title={visibleMediaProgress.filename}>{visibleMediaProgress.filename}</span>
                 </div>
-                <button type="button" className="fc-btn fc-btn--sm fc-btn--secondary" onClick={cancelMediaOperation}>
+                <button type="button" className="fc-btn fc-btn--sm fc-btn--secondary" onClick={stopVisibleProgress}>
                   {t.cancel}
                 </button>
               </section>

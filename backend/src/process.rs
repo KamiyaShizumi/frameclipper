@@ -86,8 +86,16 @@ pub(crate) fn run<T: Send>(
     };
     let mut stdout = child.stdout.take().expect("stdout is piped");
     let mut stderr = child.stderr.take().expect("stderr is piped");
+    let output_failed = AtomicBool::new(false);
     let result = thread::scope(|scope| {
-        let output = scope.spawn(move || stdout_reader(&mut stdout));
+        let failed = &output_failed;
+        let output = scope.spawn(move || {
+            let result = stdout_reader(&mut stdout);
+            if result.is_err() {
+                failed.store(true, Ordering::Release);
+            }
+            result
+        });
         let diagnostics = scope.spawn(move || read_limited(&mut stderr, STDERR_LIMIT));
         let started = Instant::now();
         let status = loop {
@@ -100,7 +108,9 @@ pub(crate) fn run<T: Send>(
                 record.exit_code = child.wait().ok().and_then(|status| status.code());
                 break Err(error);
             }
-            if matches!(limit, RunLimit::Output(flag) if flag.load(Ordering::Acquire)) {
+            if output_failed.load(Ordering::Acquire)
+                || matches!(limit, RunLimit::Output(flag) if flag.load(Ordering::Acquire))
+            {
                 let _ = child.kill();
                 record.exit_code = child.wait().ok().and_then(|status| status.code());
                 break Ok(());

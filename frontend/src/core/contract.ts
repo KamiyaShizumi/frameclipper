@@ -92,6 +92,7 @@ export interface DesktopFrontendTransport extends FrontendTransport {
   openMedia(path: string, options?: MediaOperationOptions): Promise<MediaSource>;
   getIndex(request: SourceStream & { first: number; limit: number }, options?: MediaOperationOptions): Promise<IndexPage>;
   cancelPreview?(request: CancelPreviewRequest): void;
+  cancelIndex?(stream: SourceStream): Promise<void>;
   dispose?(): void;
 }
 

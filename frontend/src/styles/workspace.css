@@ -30,6 +30,12 @@
   color: var(--ink-primary);
 }
 
+.fc-media-progress__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
 .fc-media-progress__filename {
   color: var(--ink-muted);
   overflow: hidden;

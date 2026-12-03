@@ -61,6 +61,7 @@ export type WebView2RpcMethod =
   | "openMedia"
   | "listDirectory"
   | "getIndex"
+  | "cancelIndex"
   | "requestPreview"
   | "cancelPreview"
   | "cancelMediaOperation"
@@ -447,7 +448,10 @@ export function createWebView2Transport(
       return postRpcRequest("listDirectory", { directory }, defaultRpcTimeoutMs) as Promise<DirectoryListing>;
     },
     getIndex(request: SourceStream & { first: number; limit: number }, options?: MediaOperationOptions): Promise<IndexPage> {
-      return postRpcRequest("getIndex", request, mediaScanIdleTimeoutMs, options) as Promise<IndexPage>;
+      return postRpcRequest("getIndex", { ...request, progressive: true }, mediaScanIdleTimeoutMs, options) as Promise<IndexPage>;
+    },
+    async cancelIndex(stream: SourceStream): Promise<void> {
+      await postRpcRequest("cancelIndex", stream, defaultRpcTimeoutMs);
     },
     async requestPreview(request: PreviewRequest): Promise<PreviewResult> {
       if (activePreview && activePreview.request_id !== request.request_id) {

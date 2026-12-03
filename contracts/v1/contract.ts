@@ -60,6 +60,8 @@ export interface IndexPage extends SourceStream {
   indexed_through: number;
   frame_count: number | null;
   limit_reached?: boolean;
+  indexing?: boolean;
+  progress_percent?: number | null;
   origin_tick: IntegerString | null;
   time_base: TimeBase | null;
   frames: FrameEntry[];

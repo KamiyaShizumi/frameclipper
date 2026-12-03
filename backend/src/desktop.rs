@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::desktop_index::ProgressiveIndex;
 use crate::source::{FingerprintScope, local_path, runtime_temp};
 use crate::{Cancellation, Failure, FrameIndex, MediaSource, PreviewQuality, Result, Tools};
 use serde::{Deserialize, Serialize};
@@ -68,8 +69,9 @@ impl Default for Settings {
 
 struct Session {
     tools: Tools,
-    source: Option<(SourceRef, MediaSource)>,
+    source: Option<(SourceRef, Arc<MediaSource>)>,
     index: Option<FrameIndex>,
+    progressive_index: Option<ProgressiveIndex>,
     revision: u64,
     root: PathBuf,
     settings: Settings,
@@ -163,6 +165,7 @@ impl Session {
         let result = match request.method.as_str() {
             "openMedia" => {
                 let path = absolute(&payload["path"])?;
+                self.progressive_index = None;
                 send_progress(&request.rpc_id, "probing", 0, None)?;
                 let source =
                     self.tools
@@ -176,7 +179,7 @@ impl Session {
                 let mut response = json!(&source);
                 response["source"] = json!(&reference);
                 response["identity"]["path"] = json!(display_path(&source.identity.path));
-                self.source = Some((reference, source));
+                self.source = Some((reference, Arc::new(source)));
                 self.index = None;
                 response
             }
@@ -189,6 +192,13 @@ impl Session {
                 if first == 0 || !(1..=PAGE_SIZE).contains(&limit) {
                     return Err(invalid());
                 }
+                if payload["progressive"].as_bool() == Some(true) {
+                    return Ok((
+                        self.progressive_page(&reference, stream, first, limit)?,
+                        None,
+                    ));
+                }
+                self.progressive_index = None;
                 let mut progress = |frames, percent| {
                     let _ = send_progress(&request.rpc_id, "indexing", frames, percent);
                 };
@@ -207,6 +217,19 @@ impl Session {
                     "origin_tick":index.origin_tick.map(|value| value.to_string()),
                     "time_base":index.time_base,"frames":frames})
             }
+            "cancelIndex" => {
+                let reference = typed::<SourceRef>(&payload["source"])?;
+                let stream = typed::<u32>(&payload["stream_index"])?;
+                self.media_for(&reference)?;
+                if let Some(job) = self
+                    .progressive_index
+                    .as_ref()
+                    .filter(|job| job.stream == stream)
+                {
+                    job.stop();
+                }
+                Value::Null
+            }
             "requestPreview" => {
                 let key = typed::<PreviewKey>(payload)?;
                 let quality = match payload["quality"].as_str() {
@@ -214,13 +237,50 @@ impl Session {
                     Some("original") => PreviewQuality::Original,
                     _ => return Err(invalid()),
                 };
-                let (tools, source, index) =
-                    self.index_for(&key.source, key.stream_index, cancel, &mut |_, _| {})?;
-                let frame = match typed::<Address>(&payload["target"])? {
-                    Address::Frame { number } => index.frame(number)?,
-                    Address::Time { text } => index.frame_at_time(&text, false)?,
+                let target = typed::<Address>(&payload["target"])?;
+                let (frame, preview) = if let Some(job) = self
+                    .progressive_index
+                    .as_ref()
+                    .filter(|job| job.stream == key.stream_index)
+                {
+                    let source = self.media_for(&key.source)?;
+                    let frame = {
+                        let state = job.state.lock().unwrap();
+                        match target {
+                            Address::Frame { number } => state.frame(number)?,
+                            Address::Time { text } => {
+                                state.check()?;
+                                let index = state.ready.as_ref().ok_or_else(|| {
+                                    Failure::new(
+                                        "index_incomplete",
+                                        "Wait for indexing to finish or use a frame number.",
+                                    )
+                                })?;
+                                index
+                                    .frame_for_decode(index.frame_at_time(&text, false)?.number)?
+                                    .clone()
+                            }
+                        }
+                    };
+                    let preview = self.tools.preview_indexed_frame(
+                        source,
+                        key.stream_index,
+                        &frame,
+                        quality,
+                        cancel,
+                    )?;
+                    (frame, preview)
+                } else {
+                    let (tools, source, index) =
+                        self.index_for(&key.source, key.stream_index, cancel, &mut |_, _| {})?;
+                    let frame = match target {
+                        Address::Frame { number } => index.frame(number)?,
+                        Address::Time { text } => index.frame_at_time(&text, false)?,
+                    };
+                    let preview =
+                        tools.preview_png(source, index, frame.number, quality, cancel)?;
+                    (frame.clone(), preview)
                 };
-                let preview = tools.preview_png(source, index, frame.number, quality, cancel)?;
                 cancel.check()?;
                 let metadata = json!({"protocol_version":1,"kind":"preview_buffer","request_id":key.request_id,
                     "source":key.source,"stream_index":key.stream_index,"quality":payload["quality"],
@@ -255,6 +315,68 @@ impl Session {
             _ => return Err(invalid()),
         };
         Ok((result, None))
+    }
+
+    fn media_for(&self, reference: &SourceRef) -> Result<&Arc<MediaSource>> {
+        self.source
+            .as_ref()
+            .filter(|(current, _)| current == reference)
+            .map(|(_, source)| source)
+            .ok_or_else(|| {
+                Failure::new(
+                    "source_changed",
+                    "Open the media again before requesting frames.",
+                )
+            })
+    }
+
+    fn progressive_page(
+        &mut self,
+        reference: &SourceRef,
+        stream: u32,
+        first: usize,
+        limit: usize,
+    ) -> Result<Value> {
+        let source = Arc::clone(self.media_for(reference)?);
+        if let Err(error) = source.identity.recheck_metadata() {
+            self.progressive_index = None;
+            return Err(error);
+        }
+        if self
+            .progressive_index
+            .as_ref()
+            .is_none_or(|job| job.stream != stream)
+        {
+            self.progressive_index = None;
+            self.index = None;
+            self.progressive_index = Some(ProgressiveIndex::start(
+                self.tools.clone(),
+                Arc::clone(&source),
+                stream,
+            )?);
+        }
+        let state = self
+            .progressive_index
+            .as_ref()
+            .unwrap()
+            .state
+            .lock()
+            .unwrap();
+        state.check()?;
+        let ready = state.ready.as_ref();
+        let frames = ready.map_or(state.frames.as_slice(), FrameIndex::frames);
+        let count = frames.len();
+        let start = (first - 1).min(count);
+        let end = start.saturating_add(limit).min(count);
+        let complete = ready.is_some_and(|index| index.complete);
+        let time_base = Tools::video_stream(&source, stream)?.time_base;
+        Ok(
+            json!({"source":reference, "stream_index":stream, "status":if complete {"complete"} else {"partial"},
+            "indexed_through":count, "frame_count":complete.then_some(count),
+            "indexing":ready.is_none() && !state.stopped, "limit_reached":ready.is_some() && !complete,
+            "progress_percent":state.percent, "origin_tick":frames.first().and_then(|frame| frame.presentation_tick).map(|tick| tick.to_string()),
+            "time_base":time_base, "frames":&frames[start..end]}),
+        )
     }
 
     fn index_for(
@@ -394,6 +516,7 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
         settings,
         source: None,
         index: None,
+        progressive_index: None,
         revision: 0,
     };
     let active: Arc<Mutex<ActivePreview>> = Arc::new(Mutex::new(None));

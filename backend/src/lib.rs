@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod desktop;
+mod desktop_index;
 mod index;
 mod media;
 mod preview;

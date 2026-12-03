@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::index::read_frames;
+use crate::index::scan_frames;
 use crate::preview::{MAX_INPUT_PIXELS, dimensions, read_png};
 use crate::process::{PROBE_TIMEOUT, RunLimit, capture, fingerprint, run};
 use crate::raw::MAX_RAW_PIXELS;
@@ -23,7 +23,11 @@ const FFMPEG_SHA256: &str = "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb6473
 const FFPROBE_SHA256: &str = "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08";
 // Containers used for the prototype. Script/playlist demuxers are excluded.
 const DEMUXERS: &str = "asf,avi,dv,flv,matroska,mov,mpeg,mpegts,mpegvideo,mxf,nut,ogg,rm";
-const FRAME_FIELDS: &str = "frame=stream_index,pts,pkt_dts,best_effort_timestamp,duration,key_frame,pict_type,width,height,pix_fmt";
+const FRAME_FIELDS: &str = concat!(
+    "frame=stream_index,pts,pkt_dts,best_effort_timestamp,duration,key_frame,pict_type,width,height,pix_fmt",
+    ":frame_side_data_list=:frame_side_data=:frame_side_data_components=:frame_side_data_component=",
+    ":frame_side_data_pieces=:frame_side_data_piece="
+);
 const INDEX_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 type IndexProgress<'a> = &'a mut (dyn FnMut(usize, Option<u8>) + Send);
 
@@ -86,6 +90,7 @@ struct Probe {
     chapters: Vec<Value>,
 }
 
+#[derive(Clone)]
 pub struct Tools {
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
@@ -97,7 +102,11 @@ fn args(values: &[&str]) -> Vec<OsString> {
 }
 
 fn input_args() -> Vec<OsString> {
-    args(&[
+    decoder_args(1)
+}
+
+fn decoder_args(threads: usize) -> Vec<OsString> {
+    let mut arguments = args(&[
         "-v",
         "error",
         "-protocol_whitelist",
@@ -105,8 +114,9 @@ fn input_args() -> Vec<OsString> {
         "-format_whitelist",
         DEMUXERS,
         "-threads",
-        "1",
-    ])
+    ]);
+    arguments.push(threads.to_string().into());
+    arguments
 }
 
 impl Tools {
@@ -228,14 +238,72 @@ impl Tools {
         cancellation: &Cancellation,
         mut progress: Option<IndexProgress<'_>>,
     ) -> Result<FrameIndex> {
-        let stream = source
+        let mut frames = Vec::new();
+        let mut last_sent = None::<Instant>;
+        let complete = self.scan_index(
+            source,
+            stream_index,
+            cancellation,
+            progress.is_some(),
+            |frame, percent| {
+                if let Some(report) = progress.as_mut()
+                    && last_sent.is_none_or(|time| time.elapsed() >= Duration::from_millis(250))
+                {
+                    report(frame.number, percent);
+                    last_sent = Some(Instant::now());
+                }
+                frames.push(frame);
+            },
+        )?;
+        Self::finish_index(source, stream_index, frames, complete)
+    }
+
+    pub(crate) fn video_stream(source: &MediaSource, index: u32) -> Result<&Stream> {
+        source
             .streams
             .iter()
-            .find(|stream| stream.index == stream_index && stream.kind == StreamKind::Video)
-            .ok_or_else(|| Failure::new("video_stream_required", "Select a timed video stream."))?;
+            .find(|stream| stream.index == index && stream.kind == StreamKind::Video)
+            .ok_or_else(|| Failure::new("video_stream_required", "Select a timed video stream."))
+    }
+
+    pub(crate) fn finish_index(
+        source: &MediaSource,
+        stream_index: u32,
+        frames: Vec<Frame>,
+        complete: bool,
+    ) -> Result<FrameIndex> {
+        let mut index = FrameIndex::new(
+            source.identity.sha256.clone(),
+            VERSION.into(),
+            stream_index,
+            Self::video_stream(source, stream_index)?.time_base,
+            frames,
+        );
+        index.complete = complete;
+        Ok(index)
+    }
+
+    pub(crate) fn scan_index(
+        &self,
+        source: &MediaSource,
+        stream_index: u32,
+        cancellation: &Cancellation,
+        desktop: bool,
+        mut receive: impl FnMut(Frame, Option<u8>) + Send,
+    ) -> Result<bool> {
+        let stream = Self::video_stream(source, stream_index)?;
         let guard = guard_source_read(&source.identity.path);
         source.identity.recheck(cancellation)?;
-        let mut arguments = input_args();
+        let threads = if desktop
+            && stream.details["width"]
+                .as_u64()
+                .is_some_and(|width| width >= 3000)
+        {
+            std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).clamp(1, 4))
+        } else {
+            1
+        };
+        let mut arguments = decoder_args(threads);
         arguments.extend(args(&["-select_streams"]));
         arguments.push(stream_index.to_string().into());
         arguments.extend(args(&[
@@ -249,7 +317,7 @@ impl Tools {
         arguments.push(source.identity.path.as_os_str().to_owned());
         let mut commands = Vec::new();
         let capped = AtomicBool::new(false);
-        let report_limit = progress.is_some().then_some(&capped);
+        let report_limit = desktop.then_some(&capped);
         let limit = report_limit.map_or(RunLimit::Deadline(INDEX_TIMEOUT), RunLimit::Output);
         let seconds = |value: &Value| {
             value
@@ -260,7 +328,7 @@ impl Tools {
         let stream_duration =
             seconds(&stream.details["duration"]).or_else(|| seconds(&source.format["duration"]));
         let result = (|| {
-            let frames = run(
+            run(
                 &self.ffprobe,
                 &self.temp,
                 &arguments,
@@ -268,18 +336,10 @@ impl Tools {
                 limit,
                 |output| {
                     let mut origin = None;
-                    let mut last_sent = None::<Instant>;
                     let mut max_percent = None;
-                    read_frames(output, stream_index, report_limit, |frame| {
+                    scan_frames(output, stream_index, report_limit, |frame| {
                         if origin.is_none() {
                             origin = frame.presentation_tick;
-                        }
-                        let Some(report) = progress.as_mut() else {
-                            return;
-                        };
-                        if last_sent.is_some_and(|time| time.elapsed() < Duration::from_millis(250))
-                        {
-                            return;
                         }
                         let percent = (|| {
                             let ticks = i128::from(frame.presentation_tick?) - i128::from(origin?);
@@ -289,23 +349,14 @@ impl Tools {
                             Some((100.0 * seconds / stream_duration?).clamp(0.0, 99.0) as u8)
                         })();
                         max_percent = max_percent.max(percent);
-                        report(frame.number, max_percent);
-                        last_sent = Some(Instant::now());
+                        receive(frame, max_percent);
                     })
                 },
                 &mut commands,
             )?;
             check_diagnostics(&commands)?;
             source.identity.finish_read(guard, cancellation)?;
-            let mut index = FrameIndex::new(
-                source.identity.sha256.clone(),
-                VERSION.into(),
-                stream_index,
-                stream.time_base,
-                frames,
-            );
-            index.complete = !capped.load(Ordering::Acquire);
-            Ok(index)
+            Ok(!capped.load(Ordering::Acquire))
         })();
         result.map_err(|error: Failure| error.with_commands(commands))
     }
@@ -424,6 +475,18 @@ impl Tools {
         cancellation: &Cancellation,
     ) -> Result<PreviewPng> {
         let frame = indexed_frame(source, index, number)?;
+        self.preview_indexed_frame(source, index.stream_index, frame, quality, cancellation)
+    }
+
+    pub(crate) fn preview_indexed_frame(
+        &self,
+        source: &MediaSource,
+        stream_index: u32,
+        frame: &Frame,
+        quality: PreviewQuality,
+        cancellation: &Cancellation,
+    ) -> Result<PreviewPng> {
+        let number = frame.number;
         let (input, output) = dimensions(frame, quality)?;
         let guard = guard_source_read(&source.identity.path);
         source.identity.recheck(cancellation)?;
@@ -433,7 +496,7 @@ impl Tools {
         if input != output {
             filter.push_str(&format!(",scale={width}:{height}"));
         }
-        let mut arguments = frame_input_args(source, index.stream_index, Some(MAX_INPUT_PIXELS));
+        let mut arguments = frame_input_args(source, stream_index, Some(MAX_INPUT_PIXELS));
         arguments.extend(args(&["-vf"]));
         arguments.push(filter.into());
         arguments.extend(args(&[
@@ -468,7 +531,7 @@ impl Tools {
             check_diagnostics(&commands)?;
             source.identity.finish_read(guard, cancellation)?;
             Ok(PreviewPng {
-                stream_index: index.stream_index,
+                stream_index,
                 frame_number: number,
                 quality,
                 width,

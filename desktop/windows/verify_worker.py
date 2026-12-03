@@ -9,7 +9,7 @@ import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import perf_counter, sleep
 
 
 class MediaService:
@@ -107,8 +107,20 @@ def verify(package, work):
         with Path(changed).open("ab") as target:
             target.write(b"changed")
         service.call("getIndex", **active, first=2001, limit=2000, error="source_changed")
+        source = service.call("openMedia", path=str(fixture))
+        progressive = dict(source=source["source"], stream_index=0, first=1, limit=2, progressive=True)
+        deadline = perf_counter() + 10
+        page = service.call("getIndex", **progressive)
+        while not page["frames"] and page["indexing"] and perf_counter() < deadline:
+            sleep(0.1)
+            page = service.call("getIndex", **progressive)
+        assert page["frames"][0]["number"] == 1
+        preview, png = service.receive(service.send("requestPreview", source=source["source"], stream_index=0,
+            request_id="progressive-first", target=dict(kind="frame", number=1), quality="fit"))
+        assert preview["frame"]["number"] == 1 and png.startswith(b"\x89PNG\r\n\x1a\n")
+        service.call("cancelIndex", source=source["source"], stream_index=0)
         return dict(frames=2005, pages=[2000, 5], first_page_ms=first_ms, cached_page_ms=cached_ms,
-                    index_progress=True,
+                    index_progress=True, progressive_preview=True,
                     rejects_stale_source=True, cancelled=True, recovered_preview_frame=6,
                     rejects_external_source_change=True, source_unchanged=True)
     finally:

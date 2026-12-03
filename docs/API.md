@@ -42,6 +42,8 @@ Rust 库的 `Tools::native_raw_frame` 接收源快照、索引、目标帧号和
 
 桌面预览对大于 2 MiB 的文件采用分布式抽样摘要，读取总量为 2 MiB，响应以 `identity.hash_scope: "sampled"` 标记。缓存页仍复核文件标识、大小和修改时间，索引与预览还会复核抽样摘要。抽样指纹可能无法发现采样范围外且保持文件大小、修改时间与标识不变的修改。CLI 媒体命令继续使用全文件 SHA-256。
 
-探测和索引通过 `rpc_progress` 报告与原 RPC 对应的阶段、已解码帧数及可选的百分比。百分比依据解码时间戳和已知媒体时长估算。持续收到进展时，界面继续等待。取消发送 `cancelMediaOperation` 并释放相应解码子进程。
+探测通过 `rpc_progress` 报告阶段。桌面端使用 `getIndex` 的 `progressive: true` 启动独立的后台解码，响应返回已解码前缀、`indexing` 和可估算的 `progress_percent`。百分比依据解码时间戳和媒体时长。桌面能在扫描期间显示首帧并按帧号浏览已索引区域。时间定位和末帧定位仍需要完整索引。界面用于更新进度的请求通常只读一帧的元数据。取消扫描发送 `cancelIndex`，已索引前缀仍可用于按帧定位。切换源、切换流或关闭窗口会停止旧解码。
+
+索引只解析所需的视频帧字段，Dolby Vision 等重复帧侧数据不进入索引。4K 桌面扫描可使用最多四个 FFmpeg 解码线程，保留顺序扫描的真实呈现序号。CLI 完整索引和桌面预览的帧身份验证沿用原有规则。
 
 预览的尺寸和像素格式稳定区间在索引时计算，重复帧类型及像素格式字串共享存储。Windows 上探测、索引和预览会尝试持有禁止并发写入和重命名的只读句柄，在释放前复核元数据。无法取得兼容的共享方式时，操作结束后再次校验源身份。宿主以 128 KiB 可复用缓冲分段写入 WebView2 共享缓冲，等待媒体管道期间继续处理界面消息。[Windows 文件共享规则](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) [WebView2 线程模型](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model)

@@ -44,7 +44,7 @@ pub enum DurationSource {
     Missing,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Frame {
     pub number: usize,
     #[serde(serialize_with = "serialize_ticks")]
@@ -351,14 +351,14 @@ impl DecimalTime {
     }
 }
 
-pub(crate) fn read_frames(
+pub(crate) fn scan_frames(
     output: &mut dyn Read,
     stream_index: u32,
     output_limit_reached: Option<&std::sync::atomic::AtomicBool>,
-    mut report_frame: impl FnMut(&Frame),
-) -> Result<Vec<Frame>> {
+    mut report_frame: impl FnMut(Frame),
+) -> Result<()> {
     let mut reader = BufReader::new(output);
-    let mut frames = Vec::new();
+    let mut count = 0;
     let mut line = Vec::new();
     let mut labels = HashSet::new();
     loop {
@@ -367,7 +367,30 @@ pub(crate) fn read_frames(
         if bytes == 0 {
             break;
         }
-        if bytes > 4096 {
+        // The writer can expand nested HDR/Dolby Vision sections alongside the
+        // selected frame fields. Discard that suffix without allocating for it.
+        if let Some(position) = line
+            .iter()
+            .enumerate()
+            .filter(|(_, byte)| **byte == b'|')
+            .find(|(position, _)| {
+                let field = &line[position + 1..];
+                [
+                    b"side_datum".as_slice(),
+                    b"side_data",
+                    b"component_entry/",
+                    b"piece_entry/",
+                ]
+                .iter()
+                .any(|prefix| field.starts_with(prefix))
+            })
+            .map(|(position, _)| position)
+        {
+            if line.last() != Some(&b'\n') {
+                reader.skip_until(b'\n')?;
+            }
+            line.truncate(position);
+        } else if bytes > 4096 {
             return Err(Failure::new(
                 "frame_record_limit",
                 "A decoder frame record exceeded the size limit.",
@@ -378,7 +401,7 @@ pub(crate) fn read_frames(
         let Some(fields) = line.trim_end().strip_prefix("frame|") else {
             continue;
         };
-        if frames.len() >= MAX_INDEX_FRAMES {
+        if count >= MAX_INDEX_FRAMES {
             if let Some(limit) = output_limit_reached {
                 limit.store(true, std::sync::atomic::Ordering::Release);
                 break;
@@ -388,17 +411,16 @@ pub(crate) fn read_frames(
                 "The index supports up to 500,000 frames.",
             ));
         }
-        let frame = parse_frame(fields, stream_index, frames.len() + 1, &mut labels)?;
-        report_frame(&frame);
-        frames.push(frame);
+        count += 1;
+        report_frame(parse_frame(fields, stream_index, count, &mut labels)?);
     }
-    if frames.is_empty() {
+    if count == 0 {
         return Err(Failure::new(
             "no_decoded_frames",
             "The selected stream returned no decoded frames.",
         ));
     }
-    Ok(frames)
+    Ok(())
 }
 
 fn parse_optional<T: std::str::FromStr>(value: &str) -> Result<Option<T>> {
@@ -490,13 +512,28 @@ mod tests {
             .iter()
             .map(|record| format!("frame|stream_index=7|{record}\n"))
             .collect::<String>();
+        let mut frames = Vec::new();
+        scan_frames(&mut input.as_bytes(), 7, None, |frame| frames.push(frame)).unwrap();
         FrameIndex::new(
             "fixture".into(),
             "fixture".into(),
             7,
             TimeBase::parse("1/1000"),
-            read_frames(&mut input.as_bytes(), 7, None, |_| {}).unwrap(),
+            frames,
         )
+    }
+
+    #[test]
+    fn discards_long_nested_hdr_metadata_and_keeps_scanning_frames() {
+        let tail = "x".repeat(32_768);
+        let frames = index(&[
+            &format!(
+                "pts=0|width=3840|height=2160|pix_fmt=yuv420p10le|side_datum/dolby_vision_metadata:detail={tail}"
+            ),
+            "pts=42|width=3840|height=2160|pix_fmt=yuv420p10le",
+        ]);
+        assert_eq!(frames.frames().len(), 2);
+        assert_eq!(frames.frame_for_decode(2).unwrap().pts, Some(42));
     }
 
     #[test]
