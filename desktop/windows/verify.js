@@ -98,9 +98,10 @@ void (async () => {
       "the build version in About",
     );
     const about = document.querySelector('[role="dialog"]');
-    if (!about.textContent.includes("Copyright (C) 2026 KamiyaShizumi") || document.querySelector(".fc-media-progress")) {
-      throw new Error("The copyright notice or loading completion was missing");
+    if (!about.textContent.includes("Copyright (C) 2026 KamiyaShizumi")) {
+      throw new Error("The copyright notice was missing");
     }
+    await waitFor(() => !document.querySelector(".fc-media-progress"), "the short fixture index to finish in the background");
     window.__frameClipperVerification = { ok: true, first_frame_ms: firstMs, next_frame_ms: stepMs,
       width: second.naturalWidth, height: second.naturalHeight, preview_changed: true, picker: true,
       preview_bytes: secondHash.bytes, bounded_preview: true, keyboard_pane_resize: !compact,
