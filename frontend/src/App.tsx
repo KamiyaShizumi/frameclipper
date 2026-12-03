@@ -25,6 +25,8 @@ import type {
   FrameAddress,
   IndexPage,
   Locale,
+  MediaOperationOptions,
+  MediaProgress,
   MediaSource,
   Notice,
   PreviewGuard,
@@ -35,7 +37,7 @@ import type {
   TaskRecord,
 } from "./core/contract.ts";
 import { DEFAULT_INDEX_PAGE_SIZE, isFrameLoadedInPage, pageStartForFrame } from "./core/indexStore.ts";
-import { GEAR_SHORTCUT_MAP, isEditableOrComposing, matchShortcutAction, resolveShortcuts } from "./core/shortcuts.ts";
+import { GEAR_SHORTCUT_MAP, PREVIEW_SHORTCUTS, isEditableOrComposing, matchShortcutAction, resolveShortcuts } from "./core/shortcuts.ts";
 import {
   defaultPreviewHandleResolver,
   mergeTaskSnapshot,
@@ -130,6 +132,7 @@ export function App({
   const [previewAudioStream, setPreviewAudioStream] = useState<string>("");
   const [previewSubtitles, setPreviewSubtitles] = useState(false);
   const [statusWarning, setStatusWarning] = useState<string | null>(null);
+  const [mediaOperation, setMediaOperation] = useState<(MediaProgress & { filename: string }) | null>(null);
 
   const [stepGear, setStepGear] = useState<StepGear>(1);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -162,6 +165,8 @@ export function App({
   const [previewLatencyMs, setPreviewLatencyMs] = useState(0);
 
   const previewGuardRef = useRef<PreviewGuard | null>(null);
+  const mediaOperationRef = useRef<AbortController | null>(null);
+  const mediaGeneration = useRef(0);
   const inFlightPreviewRef = useRef<CancelPreviewRequest | null>(null);
   const activeLocalHandleRef = useRef<string | null>(null);
   const reqSeqRef = useRef(0);
@@ -185,6 +190,7 @@ export function App({
 
   useEffect(() => {
     return () => {
+      mediaOperationRef.current?.abort();
       cancelInFlightPreview();
       releaseActiveLocalHandle();
       if (ownsTransport) {
@@ -316,14 +322,15 @@ export function App({
   );
 
   const loadIndexPage = useCallback(
-    async (source: MediaSource, streamIndex: number, first: number) => {
+    async (source: MediaSource, streamIndex: number, first: number, options?: MediaOperationOptions) => {
+      const generation = mediaGeneration.current;
       const page = await transport.getIndex({
         source: source.source,
         stream_index: streamIndex,
         first,
         limit: indexPageSize,
-      });
-      setIndexPage(page);
+      }, options);
+      if (generation === mediaGeneration.current && !options?.signal?.aborted) setIndexPage(page);
       return page;
     },
     [indexPageSize, transport],
@@ -339,52 +346,89 @@ export function App({
   );
 
   const loadStreamIndexAndFirstFrame = useCallback(
-    async (source: MediaSource, streamIndex: number, quality: "fit" | "original") => {
-      await loadIndexPage(source, streamIndex, 1);
-      setIsPlaying(false);
+    async (source: MediaSource, streamIndex: number, quality: "fit" | "original", options: MediaOperationOptions) => {
+      options.onProgress?.({ phase: "indexing", frames: 0, percent: null });
+      await loadIndexPage(source, streamIndex, 1, options);
+      if (options.signal?.aborted) return;
+      options.onProgress?.({ phase: "preview", frames: 0, percent: null });
       await requestFramePreview(source, streamIndex, { kind: "frame", number: 1 }, quality);
     },
     [loadIndexPage, requestFramePreview],
   );
 
+  const cancelMediaOperation = useCallback(() => {
+    mediaOperationRef.current?.abort();
+    mediaOperationRef.current = null;
+    previewGuardRef.current = null;
+    cancelInFlightPreview();
+    setMediaOperation(null);
+  }, [cancelInFlightPreview]);
+
+  const runMediaOperation = useCallback(async (
+    path: string,
+    phase: MediaProgress["phase"],
+    action: (options: MediaOperationOptions) => Promise<void>,
+  ) => {
+    cancelMediaOperation();
+    const operation = new AbortController();
+    mediaOperationRef.current = operation;
+    mediaGeneration.current += 1;
+    setIsPlaying(false);
+    setStatusWarning(null);
+    setIndexPage(null);
+    setPreview(null);
+    releaseActiveLocalHandle();
+    const filename = path.split(/[\\/]/).at(-1) || path;
+    const onProgress = (progress: MediaProgress) => {
+      if (!operation.signal.aborted) setMediaOperation({ filename, ...progress });
+    };
+    onProgress({ phase, frames: 0, percent: null });
+    try {
+      await action({ signal: operation.signal, onProgress });
+    } catch (error) {
+      if (!operation.signal.aborted) setStatusWarning(formatErrorNotice(error));
+    } finally {
+      if (mediaOperationRef.current === operation) {
+        mediaOperationRef.current = null;
+        setMediaOperation(null);
+      }
+    }
+  }, [cancelMediaOperation, formatErrorNotice, releaseActiveLocalHandle]);
+
   const handleOpenMedia = useCallback(
-    async (path: string) => {
-      setStatusWarning(null);
+    (path: string) => runMediaOperation(path, "probing", async (options) => {
+      setMedia(null);
+      setActiveStreamIndex(null);
       setPreflightError(null);
       setExportError(null);
-      try {
-        const opened = await transport.openMedia(path);
-        const firstVideo = opened.streams.find((s) => s.kind === "video");
-        const firstAudio = opened.streams.find((s) => s.kind === "audio");
-        setMedia(opened);
-        setPreviewAudioStream(firstAudio ? String(firstAudio.index) : "");
-        setTimelineZoom(loadTimelineView(opened).zoom);
-        if (plan) setPlanStale(true);
-        if (firstVideo) {
-          setActiveStreamIndex(firstVideo.index);
-          await loadStreamIndexAndFirstFrame(opened, firstVideo.index, previewQuality);
-        } else {
-          releaseActiveLocalHandle();
-          setActiveStreamIndex(null);
-          setIndexPage(null);
-          setPreview(null);
-        }
-      } catch (err) {
-        setStatusWarning(formatErrorNotice(err));
+      const opened = await transport.openMedia(path, options);
+      if (options.signal?.aborted) return;
+      const firstVideo = opened.streams.find((s) => s.kind === "video");
+      const firstAudio = opened.streams.find((s) => s.kind === "audio");
+      setMedia(opened);
+      setPreviewAudioStream(firstAudio ? String(firstAudio.index) : "");
+      setTimelineZoom(loadTimelineView(opened).zoom);
+      if (plan) setPlanStale(true);
+      if (firstVideo) {
+        setActiveStreamIndex(firstVideo.index);
+        await loadStreamIndexAndFirstFrame(opened, firstVideo.index, previewQuality, options);
+      } else {
+        setStatusWarning(t.mediaOpen.noVideo);
       }
-    },
-    [formatErrorNotice, loadStreamIndexAndFirstFrame, plan, previewQuality, transport],
+    }),
+    [loadStreamIndexAndFirstFrame, plan, previewQuality, runMediaOperation, t.mediaOpen.noVideo, transport],
   );
 
   const handleSelectVideoStream = useCallback(
     async (streamIndex: number) => {
       if (!media) return;
-      setActiveStreamIndex(streamIndex);
-      setPlanStale(true);
-      await loadStreamIndexAndFirstFrame(media, streamIndex, previewQuality);
-      showToast(t.toasts.streamSwitched(streamIndex));
+      await runMediaOperation(media.identity.path, "indexing", async (options) => {
+        setActiveStreamIndex(streamIndex);
+        setPlanStale(true);
+        await loadStreamIndexAndFirstFrame(media, streamIndex, previewQuality, options);
+      });
     },
-    [loadStreamIndexAndFirstFrame, media, previewQuality, showToast, t.toasts],
+    [loadStreamIndexAndFirstFrame, media, previewQuality, runMediaOperation],
   );
 
   const currentFrameNumber = preview?.frame.number ?? null;
@@ -586,8 +630,14 @@ export function App({
         return;
       }
 
-      const action = matchShortcutAction(event, bindings);
+      if (mediaOperationRef.current && event.key === "Escape") {
+        event.preventDefault();
+        cancelMediaOperation();
+        return;
+      }
+      const action = matchShortcutAction(event, bindings, transport.mode === "live" ? PREVIEW_SHORTCUTS : undefined);
       if (!action) return;
+      if (mediaOperationRef.current && action !== "open_file") return;
       event.preventDefault();
 
       switch (action) {
@@ -660,6 +710,7 @@ export function App({
   }, [
     aboutOpen,
     bindings,
+    cancelMediaOperation,
     clipboardOpen,
     currentFrameNumber,
     handleJumpFirst,
@@ -672,6 +723,7 @@ export function App({
     pickerState.open,
     plan,
     settingsOpen,
+    transport.mode,
     showToast,
     stepGear,
     t.toasts,
@@ -701,6 +753,7 @@ export function App({
   );
 
   const inspectedTask = inspectedTaskId ? (tasks[inspectedTaskId] ?? null) : null;
+  const isMock = transport.mode === "mock";
   const filename = media ? (media.identity.path.split(/[\\/]/).at(-1) ?? media.identity.path) : null;
 
   return (
@@ -729,6 +782,39 @@ export function App({
               onSelectVideoStream={(idx) => void handleSelectVideoStream(idx)}
             />
 
+            {mediaOperation && (
+              <section className="fc-media-progress" aria-label={t.mediaOpen[mediaOperation.phase]}>
+                <div className="fc-media-progress__details">
+                  <div className="fc-media-progress__row">
+                    <strong role="status">{t.mediaOpen[mediaOperation.phase]}</strong>
+                    <span aria-hidden="true" className="fc-mono">
+                      {mediaOperation.percent !== null ? t.mediaOpen.percent(mediaOperation.percent)
+                        : mediaOperation.frames > 0 ? t.mediaOpen.indexed(mediaOperation.frames) : null}
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label={t.mediaOpen[mediaOperation.phase]}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={mediaOperation.percent ?? undefined}
+                    aria-valuetext={mediaOperation.percent !== null ? t.mediaOpen.percent(mediaOperation.percent)
+                      : mediaOperation.frames > 0 ? t.mediaOpen.indexed(mediaOperation.frames) : undefined}
+                    className={`fc-media-progress__track${mediaOperation.percent === null ? " fc-media-progress__track--indeterminate" : ""}`}
+                  >
+                    <span style={mediaOperation.percent === null ? undefined : { width: `${mediaOperation.percent}%` }} />
+                  </div>
+                  <span className="fc-media-progress__filename" title={mediaOperation.filename}>{mediaOperation.filename}</span>
+                </div>
+                <button type="button" className="fc-btn fc-btn--sm fc-btn--secondary" onClick={cancelMediaOperation}>
+                  {t.cancel}
+                </button>
+              </section>
+            )}
+            {indexPage?.limit_reached && (
+              <p role="status" className="fc-index-limit">{t.mediaOpen.frameLimit(indexPage.indexed_through)}</p>
+            )}
+
             <PreviewViewport
               media={media}
               preview={preview}
@@ -743,6 +829,7 @@ export function App({
               previewAudioStream={previewAudioStream}
               onChangePreviewAudio={setPreviewAudioStream}
               previewSubtitles={previewSubtitles}
+              showFixtureControls={isMock}
               onChangePreviewSubtitles={setPreviewSubtitles}
               isFullscreen={isFullscreen}
               onToggleFullscreen={() => setIsFullscreen((v) => !v)}
@@ -761,6 +848,7 @@ export function App({
             <TransportDeck
               index={indexPage}
               currentFrame={preview?.frame ?? null}
+              showExportMarkers={isMock}
               stepGear={stepGear}
               onSelectGear={setStepGear}
               precision={settings.precision}
@@ -862,6 +950,7 @@ export function App({
                 className="fc-panel fc-panel--right"
                 style={{ width: `${Math.round((1 - splitRatio) * 100)}%` }}
               >
+                {isMock ? <>
                 <ExportPanel
                   media={media}
                   index={indexPage}
@@ -930,6 +1019,12 @@ export function App({
                   onRetryTask={(id) => void handleRetryTask(id)}
                   onInspectTask={(task) => setInspectedTaskId(task.snapshot.task_id)}
                 />
+                </> : (
+                  <section className="fc-export-status">
+                    <h2>{t.panelExportTitle}</h2>
+                    <p>{t.mediaOpen.exportPending}</p>
+                  </section>
+                )}
               </div>
             </>
           )}
@@ -1022,6 +1117,7 @@ export function App({
         <SettingsDialog
           open={settingsOpen}
           settings={settings}
+          showFixtureSettings={isMock}
           onClose={() => setSettingsOpen(false)}
           onSave={async (patch) => {
             await patchSettingsSafe(patch);

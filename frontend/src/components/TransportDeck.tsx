@@ -17,6 +17,7 @@ import { FcBadge, FcButton, FcSegmented } from "./ui/index.ts";
 export interface TransportDeckProps {
   index: IndexPage | null;
   currentFrame: FrameEntry | null;
+  showExportMarkers: boolean;
   stepGear: StepGear;
   onSelectGear: (gear: StepGear) => void;
   precision: "ms" | "us";
@@ -44,6 +45,7 @@ const GEAR_KEYS: Record<StepGear, string> = {
 export function TransportDeck({
   index,
   currentFrame,
+  showExportMarkers,
   stepGear,
   onSelectGear,
   precision,
@@ -143,10 +145,11 @@ export function TransportDeck({
           <FcButton
             size="sm"
             icon={<SkipForward size={14} />}
-            disabled={!hasMedia}
+            disabled={!hasMedia || index?.limit_reached === true}
             onClick={onJumpLast}
             aria-label={t.transport.lastFrame}
           />
+          {showExportMarkers && <>
           <FcButton size="sm" variant="jade-outline" disabled={!hasMedia} onClick={onMarkIn}>
             <span>{t.transport.markIn}</span>
             <kbd className="fc-kbd">I</kbd>
@@ -155,6 +158,7 @@ export function TransportDeck({
             <span>{t.transport.markOut}</span>
             <kbd className="fc-kbd">O</kbd>
           </FcButton>
+          </>}
           <FcButton size="sm" icon={<Crosshair size={13} />} disabled={!hasMedia} onClick={onOpenJumpDialog}>
             <span>{t.transport.jumpTo}</span>
             <kbd className="fc-kbd">Ctrl+G</kbd>

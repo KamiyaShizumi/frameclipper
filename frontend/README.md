@@ -25,6 +25,6 @@ npm.cmd run build
 
 ## 模拟模式与真实后端边界
 
-- 浏览器开发模式通过 [模拟适配器](../contracts/v1/mock.mjs) 提供夹具，界面顶部显示“模拟数据”。Windows 桌面宿主通过同一 [FrontendTransport 契约](../contracts/v1/contract.ts) 接入 [WebView2](src/core/webview2Transport.ts)，提供真实媒体打开、索引和预览。
+- Vite 开发服务器通过 [模拟适配器](../contracts/v1/mock.mjs) 提供夹具，界面顶部显示“模拟数据”。Windows 桌面宿主通过 [WebView2](src/core/webview2Transport.ts) 打开本地媒体、报告索引进度和生成预览。生产页面需要通过桌面宿主启动。
 - 仅在 `transport.mode === "mock"` 时挂载折叠的 `DevSimBar` 演练栏，用于测试部分索引、延迟响应、任务推进与异常恢复；生产 UI 组件不依赖任何模拟专用方法。
 - 所有交互控件（下拉选择器、复选框、开关、分段器、路径选择器、对话框）均由 `src/components/ui/` 自绘实现，不依赖浏览器原生 `<select>` 或 `<input type="file">`。

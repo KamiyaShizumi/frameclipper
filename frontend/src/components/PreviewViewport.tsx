@@ -15,6 +15,7 @@ export interface PreviewViewportProps {
   previewAudioStream: string;
   onChangePreviewAudio: (streamIndex: string) => void;
   previewSubtitles: boolean;
+  showFixtureControls: boolean;
   onChangePreviewSubtitles: (enabled: boolean) => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
@@ -33,6 +34,7 @@ export function PreviewViewport({
   previewAudioStream,
   onChangePreviewAudio,
   previewSubtitles,
+  showFixtureControls,
   onChangePreviewSubtitles,
   isFullscreen,
   onToggleFullscreen,
@@ -124,7 +126,7 @@ export function PreviewViewport({
         </div>
 
         <div className="fc-stage__controls">
-          {audioStreams.length > 0 && (
+          {showFixtureControls && audioStreams.length > 0 && (
             <div style={{ width: 96 }}>
               <FcSelect
                 tone="hud"
@@ -138,16 +140,16 @@ export function PreviewViewport({
               />
             </div>
           )}
-          {hasSubtitles && (
+          {showFixtureControls && hasSubtitles && (
             <FcSwitch
               checked={previewSubtitles}
               onChange={onChangePreviewSubtitles}
               label={<span className="fc-stage__subtitle-label">{t.preview.subtitlesToggle}</span>}
             />
           )}
-          <FcButton size="sm" variant="hud" icon={<Copy size={13} />} disabled={!preview} onClick={onCopyFrame}>
+          {showFixtureControls && <FcButton size="sm" variant="hud" icon={<Copy size={13} />} disabled={!preview} onClick={onCopyFrame}>
             {t.preview.copyFrame}
-          </FcButton>
+          </FcButton>}
           <FcButton
             size="sm"
             variant="hud"
@@ -222,7 +224,7 @@ export function PreviewViewport({
           </div>
         )}
 
-        {previewSubtitles && hasSubtitles && (
+        {showFixtureControls && previewSubtitles && hasSubtitles && (
           <div
             style={{
               position: "absolute",

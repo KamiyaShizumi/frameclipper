@@ -1,5 +1,99 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
+.fc-startup-status {
+  margin: 2rem;
+  color: var(--ink-primary);
+}
+
+.fc-media-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  flex: none;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.fc-media-progress__details {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+
+.fc-media-progress__row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  color: var(--ink-primary);
+}
+
+.fc-media-progress__filename {
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-media-progress__track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg-recessed);
+}
+
+.fc-media-progress__track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--aqua-600);
+}
+
+.fc-media-progress__track--indeterminate > span {
+  width: 32%;
+  animation: fc-opening-sweep 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes fc-opening-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(212%); }
+}
+
+.fc-index-limit {
+  margin: 0;
+  padding: 7px 12px;
+  background: var(--bg-amber-note);
+  color: var(--amber-800);
+}
+
+.fc-export-status {
+  margin: 16px;
+}
+
+.fc-export-status h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.fc-export-status p {
+  margin: 6px 0;
+  color: var(--ink-secondary);
+}
+
+@media (forced-colors: active) {
+  .fc-media-progress__track {
+    border: 1px solid CanvasText;
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+
+  .fc-media-progress__track > span {
+    background: Highlight;
+  }
+}
+
 .fc-shell {
   display: flex;
   flex-direction: column;
@@ -17,7 +111,7 @@
   min-height: 48px;
   padding: 5px 14px;
   border-bottom: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, #ffffff 0%, #edf5f9 100%);
+  background: linear-gradient(180deg, var(--bg-toolbar-start), var(--bg-toolbar-end));
   flex-shrink: 0;
 }
 
@@ -353,7 +447,7 @@
 }
 
 .fc-gear-btn:hover:not([aria-pressed="true"]) {
-  background: rgba(255, 255, 255, 0.65);
+  background: var(--bg-elevated);
   color: var(--ink-primary);
 }
 
@@ -403,7 +497,7 @@
   overflow-y: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: #e7f0f5;
+  background: var(--bg-toolbar-end);
   padding: 2px 8px;
   user-select: none;
 }
@@ -657,7 +751,7 @@
 
 .fc-devsim {
   border-top: 1px solid var(--amber-300);
-  background: #fffbeb;
+  background: var(--bg-amber-note);
   padding: 6px 14px;
   display: flex;
   flex-wrap: wrap;

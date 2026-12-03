@@ -1,6 +1,6 @@
 # Frame Clipper
 
-Frame Clipper 是面向 Windows 10 和 11 的视频工具，用于按实际解码帧提取静帧与截取片段。当前 Windows x64 开发版支持打开本地媒体、切换视频流、按帧索引定位和 PNG 预览。静帧文件与视频片段导出仍在开发。
+Frame Clipper 是面向 Windows 10 和 11 的视频工具，用于按实际解码帧提取静帧与截取片段。Windows x64 开发版支持打开本地媒体、切换视频流、按帧索引定位和 PNG 预览。界面跟随系统浅色或深色外观。打开视频时可查看索引进度并取消。静帧文件与视频片段导出仍在开发。
 
 ## 从这里开始
 
@@ -24,4 +24,4 @@ Frame Clipper 是面向 Windows 10 和 11 的视频工具，用于按实际解�
 
 ## 开发者和许可证
 
-开发者为 [KamiyaShizumi](https://github.com/KamiyaShizumi)。项目以 [GNU General Public License](LICENSE) version 3 or (at your option) any later version 授权，SPDX 标识为 `GPL-3.0-or-later`。
+[版权声明](COPYRIGHT)记录 `Copyright (C) 2026 KamiyaShizumi`。项目以 [GNU General Public License](LICENSE) version 3 or (at your option) any later version 授权，SPDX 标识为 `GPL-3.0-or-later`。[开发者主页](https://github.com/KamiyaShizumi)

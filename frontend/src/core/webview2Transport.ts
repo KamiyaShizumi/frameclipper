@@ -11,6 +11,8 @@ import {
   type ExportPlan,
   type ExportRequest,
   type IndexPage,
+  type MediaOperationOptions,
+  type MediaProgress,
   type MediaSource,
   type PreviewRequest,
   type PreviewResult,
@@ -61,6 +63,7 @@ export type WebView2RpcMethod =
   | "getIndex"
   | "requestPreview"
   | "cancelPreview"
+  | "cancelMediaOperation"
   | "planExport"
   | "startExport"
   | "getTask"
@@ -106,6 +109,7 @@ export interface WebView2TaskEventEnvelope {
 export type WebView2HostEnvelope =
   | WebView2RpcSuccessEnvelope
   | WebView2RpcErrorEnvelope
+  | (MediaProgress & { kind: "rpc_progress"; rpc_id: string })
   | WebView2TaskEventEnvelope;
 
 export class WebView2TransportError extends Error {
@@ -131,7 +135,8 @@ export interface WebView2TransportOptions {
 interface PendingRpc {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
-  timer: ReturnType<typeof setTimeout>;
+  finish: () => void;
+  progress: (event: MediaProgress) => void;
 }
 
 interface BufferedPreviewHandle {
@@ -162,6 +167,12 @@ function parseEnvelope(raw: unknown): WebView2HostEnvelope | null {
   if (obj.protocol_version !== WEBVIEW2_PROTOCOL_VERSION) return null;
   if (obj.kind === "rpc_response" && typeof obj.rpc_id === "string" && typeof obj.ok === "boolean") {
     return obj as unknown as WebView2RpcSuccessEnvelope | WebView2RpcErrorEnvelope;
+  }
+  if (obj.kind === "rpc_progress" && typeof obj.rpc_id === "string" &&
+      (obj.phase === "probing" || obj.phase === "indexing") &&
+      typeof obj.frames === "number" && Number.isSafeInteger(obj.frames) && obj.frames >= 0 &&
+      (obj.percent === null || (typeof obj.percent === "number" && obj.percent >= 0 && obj.percent < 100))) {
+    return obj as unknown as WebView2HostEnvelope;
   }
   if (obj.kind === "task_event" && obj.snapshot && typeof obj.snapshot === "object") {
     return obj as unknown as WebView2TaskEventEnvelope;
@@ -197,6 +208,7 @@ export function createWebView2Transport(
   );
   const defaultRpcTimeoutMs = options.rpcTimeoutMs ?? 30_000;
   const mediaRpcTimeoutMs = options.mediaRpcTimeoutMs ?? 60_000;
+  const mediaScanIdleTimeoutMs = options.mediaRpcTimeoutMs ?? 120_000;
   const createUrl = options.createObjectURL ?? ((blob: Blob) => URL.createObjectURL(blob));
   const revokeUrl = options.revokeObjectURL ?? ((url: string) => URL.revokeObjectURL(url));
 
@@ -232,10 +244,33 @@ export function createWebView2Transport(
     }
   }
 
-  function postRpcRequest(method: WebView2RpcMethod, payload: unknown, timeoutMs: number): Promise<unknown> {
+  function postOneWay(method: "cancelPreview" | "cancelMediaOperation", payload: unknown): void {
+    if (disposed) return;
+    const envelope: WebView2RpcRequestEnvelope = {
+      protocol_version: WEBVIEW2_PROTOCOL_VERSION,
+      kind: "rpc_request",
+      rpc_id: `cancel-${++rpcSeq}`,
+      method,
+      payload,
+    };
+    try {
+      webview.postMessage(envelope);
+    } catch {
+      // The transport may already have disconnected.
+    }
+  }
+
+  function postRpcRequest(
+    method: WebView2RpcMethod,
+    payload: unknown,
+    timeoutMs: number,
+    options?: MediaOperationOptions,
+  ): Promise<unknown> {
     if (disposed) {
       return Promise.reject(new WebView2TransportError("transport_disposed"));
     }
+    if (options?.signal?.aborted) return Promise.reject(new WebView2TransportError("cancelled"));
+    const isScan = method === "openMedia" || method === "getIndex";
     const rpc_id = `rpc-${++rpcSeq}`;
     const envelope: WebView2RpcRequestEnvelope = {
       protocol_version: WEBVIEW2_PROTOCOL_VERSION,
@@ -246,16 +281,33 @@ export function createWebView2Transport(
     };
 
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        clearTimeout(timer);
+        options?.signal?.removeEventListener("abort", abort);
         pendingRpcs.delete(rpc_id);
-        reject(new WebView2TransportError("rpc_timeout", { method, rpc_id }));
-      }, timeoutMs);
-      pendingRpcs.set(rpc_id, { resolve, reject, timer });
+      };
+      const stop = (code: "cancelled" | "rpc_timeout") => {
+        finish();
+        if (isScan) postOneWay("cancelMediaOperation", { target_rpc_id: rpc_id });
+        reject(new WebView2TransportError(code, { method, rpc_id }));
+      };
+      const abort = () => stop("cancelled");
+      const resetTimeout = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => stop("rpc_timeout"), timeoutMs);
+      };
+      resetTimeout();
+      options?.signal?.addEventListener("abort", abort, { once: true });
+      pendingRpcs.set(rpc_id, { resolve, reject, finish, progress: (event) => {
+        if (!isScan) return;
+        resetTimeout();
+        options?.onProgress?.(event);
+      } });
       try {
         webview.postMessage(envelope);
       } catch (err) {
-        clearTimeout(timer);
-        pendingRpcs.delete(rpc_id);
+        finish();
         reject(err);
       }
     });
@@ -273,19 +325,7 @@ export function createWebView2Transport(
     if (activePreview?.request_id === request.request_id) {
       activePreview = null;
     }
-    if (disposed) return;
-    const envelope: WebView2RpcRequestEnvelope = {
-      protocol_version: WEBVIEW2_PROTOCOL_VERSION,
-      kind: "rpc_request",
-      rpc_id: `cancel-${++rpcSeq}`,
-      method: "cancelPreview",
-      payload: request,
-    };
-    try {
-      webview.postMessage(envelope);
-    } catch {
-      // Best-effort cancellation notification
-    }
+    postOneWay("cancelPreview", request);
   }
 
   function waitForPreviewBuffer(request: PreviewRequest): Promise<string> {
@@ -335,8 +375,11 @@ export function createWebView2Transport(
 
     const pending = pendingRpcs.get(envelope.rpc_id);
     if (!pending) return;
-    clearTimeout(pending.timer);
-    pendingRpcs.delete(envelope.rpc_id);
+    if (envelope.kind === "rpc_progress") {
+      pending.progress(envelope);
+      return;
+    }
+    pending.finish();
     if (envelope.ok) {
       pending.resolve(envelope.result);
     } else {
@@ -397,14 +440,14 @@ export function createWebView2Transport(
 
   return {
     mode: "live",
-    openMedia(path: string): Promise<MediaSource> {
-      return postRpcRequest("openMedia", { path }, mediaRpcTimeoutMs) as Promise<MediaSource>;
+    openMedia(path: string, options?: MediaOperationOptions): Promise<MediaSource> {
+      return postRpcRequest("openMedia", { path }, mediaScanIdleTimeoutMs, options) as Promise<MediaSource>;
     },
     listDirectory(directory: string): Promise<DirectoryListing> {
       return postRpcRequest("listDirectory", { directory }, defaultRpcTimeoutMs) as Promise<DirectoryListing>;
     },
-    getIndex(request: SourceStream & { first: number; limit: number }): Promise<IndexPage> {
-      return postRpcRequest("getIndex", request, mediaRpcTimeoutMs) as Promise<IndexPage>;
+    getIndex(request: SourceStream & { first: number; limit: number }, options?: MediaOperationOptions): Promise<IndexPage> {
+      return postRpcRequest("getIndex", request, mediaScanIdleTimeoutMs, options) as Promise<IndexPage>;
     },
     async requestPreview(request: PreviewRequest): Promise<PreviewResult> {
       if (activePreview && activePreview.request_id !== request.request_id) {
@@ -472,7 +515,7 @@ export function createWebView2Transport(
       webview.removeEventListener("message", onMessage);
       webview.removeEventListener("sharedbufferreceived", onSharedBufferReceived);
       for (const [, pending] of pendingRpcs) {
-        clearTimeout(pending.timer);
+        pending.finish();
         pending.reject(new WebView2TransportError("transport_disposed"));
       }
       pendingRpcs.clear();

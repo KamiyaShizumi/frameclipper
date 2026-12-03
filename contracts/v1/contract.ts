@@ -29,6 +29,7 @@ export interface MediaSource {
     byte_length: number;
     modified_unix_ns: IntegerString;
     sha256: string;
+    hash_scope?: "sampled";
   };
   tool_version: string;
   status: "probed" | "no_timed_video";
@@ -58,6 +59,7 @@ export interface IndexPage extends SourceStream {
   status: "partial" | "complete";
   indexed_through: number;
   frame_count: number | null;
+  limit_reached?: boolean;
   origin_tick: IntegerString | null;
   time_base: TimeBase | null;
   frames: FrameEntry[];

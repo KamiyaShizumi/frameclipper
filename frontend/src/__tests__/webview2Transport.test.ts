@@ -83,6 +83,32 @@ function samplePreviewResult(request_id: string, handle: string): PreviewResult 
 }
 
 describe("WebView2 bridge transport and host bootstrap", () => {
+  it("keeps a long index scan alive while frames arrive and cancels the pending operation", async () => {
+    vi.useFakeTimers();
+    const fake = createFakeWebView2Host();
+    const transport = createWebView2Transport(fake.api, { mediaRpcTimeoutMs: 100 });
+    try {
+      const abort = new AbortController();
+      const onProgress = vi.fn();
+      const pending = transport.getIndex(
+        { source: { source_id: "source", revision: 1 }, stream_index: 0, first: 1, limit: 2000 },
+        { signal: abort.signal, onProgress },
+      );
+      const failed = expect(pending).rejects.toMatchObject({ code: "cancelled" });
+      const rpc_id = fake.posted[0].rpc_id;
+      await vi.advanceTimersByTimeAsync(75);
+      fake.emitMessage({ protocol_version: 1, kind: "rpc_progress", rpc_id, phase: "indexing", frames: 200, percent: 30 });
+      await vi.advanceTimersByTimeAsync(75);
+      expect(onProgress).toHaveBeenCalledWith(expect.objectContaining({ percent: 30 }));
+      expect(fake.posted).toHaveLength(1);
+      abort.abort();
+      await failed;
+      expect(fake.posted[1]).toMatchObject({ method: "cancelMediaOperation", payload: { target_rpc_id: rpc_id } });
+    } finally {
+      transport.dispose?.();
+      vi.useRealTimers();
+    }
+  });
   it("correlates RPC requests, propagates structured host errors, and forwards task events", async () => {
     const fake = createFakeWebView2Host();
     const transport = createWebView2Transport(fake.api, {

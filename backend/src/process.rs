@@ -38,12 +38,17 @@ pub struct CommandRecord {
     pub stderr: String,
 }
 
+pub(crate) enum RunLimit<'a> {
+    Deadline(Duration),
+    Output(&'a AtomicBool),
+}
+
 pub(crate) fn run<T: Send>(
     executable: &Path,
     runtime_directory: &Path,
     args: &[OsString],
     cancellation: &Cancellation,
-    timeout: Option<Duration>,
+    limit: RunLimit<'_>,
     stdout_reader: impl FnOnce(&mut dyn Read) -> Result<T> + Send,
     commands: &mut Vec<CommandRecord>,
 ) -> Result<T> {
@@ -87,14 +92,18 @@ pub(crate) fn run<T: Send>(
         let started = Instant::now();
         let status = loop {
             let stop = cancellation.check().err().or_else(|| {
-                timeout
-                    .filter(|limit| started.elapsed() >= *limit)
-                    .map(|_| Failure::new("tool_timeout", "The tool exceeded its time limit."))
+                matches!(limit, RunLimit::Deadline(timeout) if started.elapsed() >= timeout)
+                    .then(|| Failure::new("tool_timeout", "The tool exceeded its time limit."))
             });
             if let Some(error) = stop {
                 let _ = child.kill();
                 record.exit_code = child.wait().ok().and_then(|status| status.code());
                 break Err(error);
+            }
+            if matches!(limit, RunLimit::Output(flag) if flag.load(Ordering::Acquire)) {
+                let _ = child.kill();
+                record.exit_code = child.wait().ok().and_then(|status| status.code());
+                break Ok(());
             }
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -130,6 +139,9 @@ pub(crate) fn run<T: Send>(
         })?;
         match status {
             Err(error) if error.code != "tool_failed" => Err(error),
+            Err(_) if matches!(limit, RunLimit::Output(flag) if flag.load(Ordering::Acquire)) => {
+                result
+            }
             Err(error) => result.and(Err(error)),
             Ok(()) => result,
         }

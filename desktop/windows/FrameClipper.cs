@@ -6,11 +6,13 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32;
 
 internal sealed class FrameClipper : Form
 {
@@ -24,6 +26,7 @@ internal sealed class FrameClipper : Form
     private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = MaxHeader };
     private readonly string root;
     private readonly string verificationFixture;
+    private readonly bool verifyDark;
     private readonly HashSet<string> pending = new HashSet<string>();
     private Process media;
     private StreamWriter mediaInput;
@@ -33,6 +36,9 @@ internal sealed class FrameClipper : Form
     private volatile bool closing;
     private bool mediaStopped;
     private int exitCode;
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     [STAThread]
     private static int Main(string[] args)
@@ -66,6 +72,7 @@ internal sealed class FrameClipper : Form
     {
         this.root = root;
         this.verificationFixture = verificationFixture;
+        verifyDark = compact;
         exitCode = verificationFixture == null ? 0 : 1;
         Text = "Frame Clipper";
         ClientSize = compact ? new Size(780, 620) : new Size(1240, 780);
@@ -81,6 +88,7 @@ internal sealed class FrameClipper : Form
         base.OnShown(e);
         try
         {
+            UpdateSystemAppearance();
             temp = ControlledDirectory(root, "temp");
             var data = ControlledDirectory(root, "data");
             RejectRedirect(Path.Combine(data, "settings.json"));
@@ -99,6 +107,8 @@ internal sealed class FrameClipper : Form
             if (closing) { controller.Close(); return; }
             controller.Bounds = ClientRectangle;
             var view = controller.CoreWebView2;
+            view.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Auto;
+            controller.DefaultBackgroundColor = BackColor;
             view.Settings.AreHostObjectsAllowed = false;
             view.Settings.AreDevToolsEnabled = false;
             view.Settings.AreDefaultContextMenusEnabled = false;
@@ -132,6 +142,25 @@ internal sealed class FrameClipper : Form
     {
         base.OnResize(e);
         if (controller != null && !closing) controller.Bounds = ClientRectangle;
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        base.WndProc(ref message);
+        if ((message.Msg == 0x001A || message.Msg == 0x031A) && IsHandleCreated && !closing)
+            UpdateSystemAppearance();
+    }
+
+    private void UpdateSystemAppearance()
+    {
+        var mode = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "AppsUseLightTheme", 1);
+        var dark = !SystemInformation.HighContrast && Object.Equals(mode, 0);
+        BackColor = SystemInformation.HighContrast ? SystemColors.Window :
+            dark ? Color.FromArgb(16, 26, 36) : Color.FromArgb(229, 238, 244);
+        if (controller != null) controller.DefaultBackgroundColor = BackColor;
+        var flag = dark ? 1 : 0;
+        DwmSetWindowAttribute(Handle, 20, ref flag, sizeof(int));
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -287,7 +316,7 @@ internal sealed class FrameClipper : Form
             || !request.TryGetValue("rpc_id", out identity) || !(identity is string)) return;
         var id = (string)identity;
         if (id.Length == 0 || id.Length > 128) return;
-        var isCancel = Object.Equals(method, "cancelPreview");
+        var isCancel = Object.Equals(method, "cancelPreview") || Object.Equals(method, "cancelMediaOperation");
         if (!isCancel && !pending.Add(id)) return;
         try
         {
@@ -303,14 +332,15 @@ internal sealed class FrameClipper : Form
     {
         if (closing || controller == null || controller.CoreWebView2.Source != Entry) return;
         var id = (string)reply["rpc_id"];
-        if (!pending.Remove(id)) return;
+        var progress = Object.Equals(reply["kind"], "rpc_progress");
+        if (!(progress ? pending.Contains(id) : pending.Remove(id))) return;
         var view = controller.CoreWebView2;
         try
         {
             if (buffer != null) view.PostSharedBufferToScript(buffer, CoreWebView2SharedBufferAccess.ReadOnly, json.Serialize(meta));
             view.PostWebMessageAsJson(json.Serialize(reply));
         }
-        catch (System.Runtime.InteropServices.COMException) { SendError(id, "host_error"); }
+        catch (COMException) { if (pending.Remove(id) || !progress) SendError(id, "host_error"); }
     }
 
     private void MediaFailed(string diagnostic)
@@ -338,6 +368,11 @@ internal sealed class FrameClipper : Form
             if (verificationFixture == null) return;
             var view = controller.CoreWebView2;
             var script = File.ReadAllText(Path.Combine(root, "temp", "verify.js"), Utf8);
+            var scheme = verifyDark ? "dark" : "light";
+            await view.CallDevToolsProtocolMethodAsync("Emulation.setEmulatedMedia", json.Serialize(new {
+                features = new[] { new { name = "prefers-color-scheme", value = scheme } }
+            }));
+            await view.ExecuteScriptAsync("window.__frameClipperExpectedScheme = " + json.Serialize(scheme));
             await view.ExecuteScriptAsync("window.__frameClipperFixture = " + json.Serialize(verificationFixture));
             await view.ExecuteScriptAsync(script);
             for (var second = 0; second < 90 && !closing; second++)

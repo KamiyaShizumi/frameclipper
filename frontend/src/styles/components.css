@@ -8,7 +8,7 @@
   gap: 5px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: linear-gradient(180deg, #ffffff 0%, #eaf1f6 100%);
+  background: linear-gradient(180deg, var(--bg-control-start), var(--bg-control-end));
   color: var(--ink-primary);
   font-weight: 500;
   cursor: pointer;
@@ -32,7 +32,7 @@
 
 .fc-btn:hover:not(:disabled) {
   border-color: var(--aqua-500);
-  background: linear-gradient(180deg, #ffffff 0%, #dfeef5 100%);
+  background: linear-gradient(180deg, var(--bg-control-start), var(--bg-control-hover));
 }
 
 .fc-btn:active:not(:disabled) {
@@ -273,7 +273,7 @@
   gap: 6px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  background: linear-gradient(180deg, #ffffff 0%, #eef4f8 100%);
+  background: linear-gradient(180deg, var(--bg-control-start), var(--bg-control-end));
   color: var(--ink-primary);
   cursor: pointer;
   text-align: left;
@@ -488,7 +488,7 @@
   justify-content: space-between;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-subtle);
-  background: linear-gradient(180deg, #ffffff 0%, #eaf2f6 100%);
+  background: linear-gradient(180deg, var(--bg-toolbar-start), var(--bg-toolbar-end));
 }
 
 .fc-dialog__title {

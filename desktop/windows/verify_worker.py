@@ -16,6 +16,7 @@ class MediaService:
     def __init__(self, process):
         self.process = process
         self.sequence = 0
+        self.progress = {}
 
     def send(self, method, **payload):
         self.sequence += 1
@@ -26,13 +27,17 @@ class MediaService:
         return rpc_id
 
     def receive(self, rpc_id, *, error=None):
-        header = self.process.stdout.read(4)
-        if len(header) != 4:
-            raise RuntimeError("The media service closed its response pipe.")
-        length, = struct.unpack("<I", header)
-        assert 0 < length <= 16 * 1024 * 1024, length
-        packet = json.loads(self.process.stdout.read(length))
-        reply = packet["reply"]
+        while True:
+            header = self.process.stdout.read(4)
+            if len(header) != 4:
+                raise RuntimeError("The media service closed its response pipe.")
+            length, = struct.unpack("<I", header)
+            assert 0 < length <= 16 * 1024 * 1024, length
+            packet = json.loads(self.process.stdout.read(length))
+            reply = packet["reply"]
+            if reply["kind"] != "rpc_progress":
+                break
+            self.progress[reply["rpc_id"]] = reply
         assert reply["rpc_id"] == rpc_id, reply
         if error is not None:
             assert not reply["ok"] and reply["error"]["code"] == error, reply
@@ -70,7 +75,11 @@ def verify(package, work):
         source = service.call("openMedia", path=str(fixture))
         first_ref = dict(source=source["source"], stream_index=0)
         start = perf_counter()
-        first = service.call("getIndex", **first_ref, first=1, limit=2000)
+        scan = service.send("getIndex", **first_ref, first=1, limit=2000)
+        first, _ = service.receive(scan)
+        progress = service.progress[scan]
+        assert progress["phase"] == "indexing" and progress["frames"] > 0
+        assert 0 <= progress["percent"] < 100
         first_ms = round((perf_counter() - start) * 1000)
         start = perf_counter()
         second = service.call("getIndex", **first_ref, first=2001, limit=2000)
@@ -99,6 +108,7 @@ def verify(package, work):
             target.write(b"changed")
         service.call("getIndex", **active, first=2001, limit=2000, error="source_changed")
         return dict(frames=2005, pages=[2000, 5], first_page_ms=first_ms, cached_page_ms=cached_ms,
+                    index_progress=True,
                     rejects_stale_source=True, cancelled=True, recovered_preview_frame=6,
                     rejects_external_source_change=True, source_unchanged=True)
     finally:

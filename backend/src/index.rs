@@ -89,6 +89,8 @@ pub struct FrameIndex {
     pub ordered_timestamps: bool,
     #[serde(skip)]
     stable_format_through: usize,
+    #[serde(skip)]
+    pub(crate) complete: bool,
     frames: Vec<Frame>,
 }
 
@@ -132,6 +134,7 @@ impl FrameIndex {
             origin_tick,
             ordered_timestamps,
             stable_format_through,
+            complete: true,
             frames,
         }
     }
@@ -348,7 +351,12 @@ impl DecimalTime {
     }
 }
 
-pub(crate) fn read_frames(output: &mut dyn Read, stream_index: u32) -> Result<Vec<Frame>> {
+pub(crate) fn read_frames(
+    output: &mut dyn Read,
+    stream_index: u32,
+    output_limit_reached: Option<&std::sync::atomic::AtomicBool>,
+    mut report_frame: impl FnMut(&Frame),
+) -> Result<Vec<Frame>> {
     let mut reader = BufReader::new(output);
     let mut frames = Vec::new();
     let mut line = Vec::new();
@@ -371,17 +379,18 @@ pub(crate) fn read_frames(output: &mut dyn Read, stream_index: u32) -> Result<Ve
             continue;
         };
         if frames.len() >= MAX_INDEX_FRAMES {
+            if let Some(limit) = output_limit_reached {
+                limit.store(true, std::sync::atomic::Ordering::Release);
+                break;
+            }
             return Err(Failure::new(
                 "frame_index_limit",
-                "The prototype index supports up to 500,000 frames.",
+                "The index supports up to 500,000 frames.",
             ));
         }
-        frames.push(parse_frame(
-            fields,
-            stream_index,
-            frames.len() + 1,
-            &mut labels,
-        )?);
+        let frame = parse_frame(fields, stream_index, frames.len() + 1, &mut labels)?;
+        report_frame(&frame);
+        frames.push(frame);
     }
     if frames.is_empty() {
         return Err(Failure::new(
@@ -486,7 +495,7 @@ mod tests {
             "fixture".into(),
             7,
             TimeBase::parse("1/1000"),
-            read_frames(&mut input.as_bytes(), 7).unwrap(),
+            read_frames(&mut input.as_bytes(), 7, None, |_| {}).unwrap(),
         )
     }
 

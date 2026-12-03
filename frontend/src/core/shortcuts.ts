@@ -103,10 +103,11 @@ export function eventToCombo(event: KeyboardEvent): string | null {
 export function matchShortcutAction(
   event: KeyboardEvent,
   bindings: Record<ShortcutActionId, string>,
+  actions = SHORTCUT_ORDER,
 ): ShortcutActionId | null {
   const combo = eventToCombo(event);
   if (!combo) return null;
-  for (const action of SHORTCUT_ORDER) {
+  for (const action of actions) {
     if (bindings[action] === combo) {
       return action;
     }
@@ -116,9 +117,10 @@ export function matchShortcutAction(
 
 export function detectShortcutConflicts(
   bindings: Record<ShortcutActionId, string>,
+  actions = SHORTCUT_ORDER,
 ): Record<string, ShortcutActionId[]> {
   const byCombo = new Map<string, ShortcutActionId[]>();
-  for (const action of SHORTCUT_ORDER) {
+  for (const action of actions) {
     const combo = bindings[action];
     const list = byCombo.get(combo) ?? [];
     list.push(action);
@@ -130,6 +132,10 @@ export function detectShortcutConflicts(
   }
   return conflicts;
 }
+
+export const PREVIEW_SHORTCUTS = SHORTCUT_ORDER.filter((action) =>
+  action !== "mark_in" && action !== "mark_out" && action !== "preflight",
+);
 
 export function formatShortcutLabel(combo: string): string {
   return combo

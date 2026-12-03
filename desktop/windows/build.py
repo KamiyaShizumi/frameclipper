@@ -117,6 +117,16 @@ def compile_build(package, version, staging):
     loader = sdk / "CommonExtensions/Microsoft/Markdown/runtimes/win-x64/native/WebView2Loader.dll"
     shutil.copy2(loader, package / loader.name)
     shutil.copy2(ROOT / "LICENSE", package / "LICENSE")
+    copyright_file = ROOT / "COPYRIGHT"
+    shutil.copy2(copyright_file, package / "COPYRIGHT")
+    copyright_notice = copyright_file.read_text(encoding="utf-8").splitlines()[0]
+    licenses = package / "licenses"
+    licenses.mkdir()
+    node_modules = ROOT / "frontend" / "node_modules"
+    for dependency in ("react", "react-dom", "scheduler", "lucide-react", "@fontsource/ibm-plex-sans",
+                       "@fontsource/jetbrains-mono", "vite"):
+        source = node_modules / dependency / ("LICENSE.md" if dependency == "vite" else "LICENSE")
+        shutil.copy2(source, licenses / (dependency.rsplit("/", 1)[-1] + "-LICENSE.txt"))
 
     build_started = datetime.now(timezone.utc)
     iso = build_started.isocalendar()
@@ -146,6 +156,7 @@ def compile_build(package, version, staging):
     metadata.write_text('using System.Reflection;\n'
                         '[assembly: AssemblyProduct("Frame Clipper")]\n'
                         '[assembly: AssemblyTitle("Frame Clipper")]\n'
+                        f'[assembly: AssemblyCopyright({json.dumps(copyright_notice)})]\n'
                         f'[assembly: AssemblyFileVersion("{version}")]\n'
                         f'[assembly: AssemblyInformationalVersion("{version}")]\n', encoding="ascii")
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"

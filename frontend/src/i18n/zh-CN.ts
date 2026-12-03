@@ -16,6 +16,17 @@ export interface Dictionary {
   simulatedBadge: string;
   simulatedBanner: string;
   openMedia: string;
+  mediaOpen: {
+    probing: string;
+    indexing: string;
+    preview: string;
+    noVideo: string;
+    frameLimit: (frames: number) => string;
+    indexed: (frames: number) => string;
+    percent: (value: number) => string;
+    exportPending: string;
+    hostMissing: string;
+  };
   settings: string;
   about: string;
   language: string;
@@ -282,6 +293,7 @@ export interface Dictionary {
     clearCacheDone: string;
   };
   aboutDialog: {
+    copyFailed: string;
     title: string;
     purpose: string;
     developerLabel: string;
@@ -315,6 +327,17 @@ export const zhCN: Dictionary = {
   simulatedBadge: "模拟数据",
   simulatedBanner: "当前使用模拟数据，预览与导出不会读写本地文件。",
   openMedia: "打开媒体",
+  mediaOpen: {
+    probing: "正在读取视频信息",
+    indexing: "正在建立帧索引",
+    preview: "正在准备首帧预览",
+    noVideo: "该文件没有可预览的视频流。",
+    frameLimit: (frames) => `已索引前 ${frames.toLocaleString("zh-CN")} 帧。其余帧暂不可定位。`,
+    indexed: (frames) => `已读取 ${frames.toLocaleString("zh-CN")} 帧`,
+    percent: (value) => `约 ${value}%`,
+    exportPending: "此版本可预览和定位视频帧。静帧和视频文件导出仍在开发。",
+    hostMissing: "请通过 FrameClipper.exe 启动。",
+  },
   settings: "设置",
   about: "关于",
   language: "语言",
@@ -627,6 +650,7 @@ export const zhCN: Dictionary = {
     clearCacheDone: "缓存已清理，设置与导出序号未受影响。",
   },
   aboutDialog: {
+    copyFailed: "无法写入剪贴板。",
     title: "关于 Frame Clipper",
     purpose: "专注于按实际解码帧进行精确静帧提取与无损视频片段截取的开源桌面工具。",
     developerLabel: "开发者",

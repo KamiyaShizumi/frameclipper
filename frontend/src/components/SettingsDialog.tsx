@@ -5,6 +5,7 @@ import { FolderOpen, RotateCcw, Trash2 } from "lucide-react";
 import type { Locale, Settings, ShortcutActionId } from "../core/contract.ts";
 import {
   DEFAULT_SHORTCUTS,
+  PREVIEW_SHORTCUTS,
   SHORTCUT_ORDER,
   detectShortcutConflicts,
   eventToCombo,
@@ -17,6 +18,7 @@ import { FcBadge, FcButton, FcDialog, FcSegmented } from "./ui/index.ts";
 export interface SettingsDialogProps {
   open: boolean;
   settings: Settings;
+  showFixtureSettings: boolean;
   onClose: () => void;
   onSave: (patch: Partial<Omit<Settings, "revision">>) => Promise<void>;
   onBrowseDefaultDir: () => void;
@@ -25,6 +27,7 @@ export interface SettingsDialogProps {
 export function SettingsDialog({
   open,
   settings,
+  showFixtureSettings,
   onClose,
   onSave,
   onBrowseDefaultDir,
@@ -65,14 +68,15 @@ export function SettingsDialog({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [recordingAction]);
 
-  const conflicts = detectShortcutConflicts(shortcuts);
+  const actions = showFixtureSettings ? SHORTCUT_ORDER : PREVIEW_SHORTCUTS;
+  const conflicts = detectShortcutConflicts(shortcuts, actions);
   const hasConflicts = Object.keys(conflicts).length > 0;
 
   const handleSave = async () => {
     await onSave({
       locale,
       precision,
-      validation,
+      ...(showFixtureSettings ? { validation } : {}),
       shortcuts,
     });
     onClose();
@@ -100,7 +104,7 @@ export function SettingsDialog({
           options={[
             { value: "general", label: t.settingsDialog.tabGeneral },
             { value: "shortcuts", label: t.settingsDialog.tabShortcuts },
-            { value: "storage", label: t.settingsDialog.tabStorage },
+            ...(showFixtureSettings ? [{ value: "storage" as const, label: t.settingsDialog.tabStorage }] : []),
           ]}
           onChange={setTab}
         />
@@ -133,6 +137,7 @@ export function SettingsDialog({
               </div>
             </div>
 
+            {showFixtureSettings && <>
             <div className="fc-field">
               <span className="fc-field__label">{t.settingsDialog.defaultOutputDir}</span>
               <div className="fc-input-group">
@@ -160,6 +165,7 @@ export function SettingsDialog({
                 onChange={setValidation}
               />
             </div>
+            </>}
           </div>
         )}
 
@@ -181,7 +187,7 @@ export function SettingsDialog({
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 6, maxHeight: 280, overflowY: "auto" }}>
-              {SHORTCUT_ORDER.map((action) => {
+              {actions.map((action) => {
                 const combo = shortcuts[action];
                 const conflicted = Boolean(conflicts[combo]);
                 return (
@@ -216,7 +222,7 @@ export function SettingsDialog({
           </div>
         )}
 
-        {tab === "storage" && (
+        {showFixtureSettings && tab === "storage" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <div className="fc-alert fc-alert--aqua">{t.settingsDialog.storageSimBanner}</div>
             <div style={{ fontWeight: 600 }}>{t.settingsDialog.storageRootTitle}</div>

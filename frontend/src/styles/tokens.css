@@ -1,12 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 :root {
+  color-scheme: light;
   /* Mineral & Aqua Instrument Surfaces */
   --bg-app: #e5eef4;
   --bg-panel: #f7fbfd;
   --bg-recessed: #dde7ee;
   --bg-elevated: #ffffff;
   --bg-viewport: #0d1923;
+  --bg-toolbar-start: #ffffff;
+  --bg-toolbar-end: #edf5f9;
+  --bg-control-start: #ffffff;
+  --bg-control-end: #eaf1f6;
+  --bg-control-hover: #dfeef5;
+  --bg-amber-note: #fffbeb;
 
   --glass-highlight: rgba(255, 255, 255, 0.84);
   --border-subtle: #c4d4df;
@@ -54,4 +61,46 @@
   --shadow-popover: 0 12px 28px rgba(16, 25, 32, 0.16), 0 2px 6px rgba(16, 25, 32, 0.08);
   --shadow-aqua-btn: 0 2px 6px rgba(2, 122, 158, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.45);
   --focus-ring: 0 0 0 2px #f6fafc, 0 0 0 4px var(--aqua-500);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg-app: #101a24;
+    --bg-panel: #172633;
+    --bg-recessed: #0d1822;
+    --bg-elevated: #213341;
+    --bg-viewport: #08131c;
+    --bg-toolbar-start: #253947;
+    --bg-toolbar-end: #172633;
+    --bg-control-start: #29404f;
+    --bg-control-end: #1c2e3c;
+    --bg-control-hover: #2c485a;
+    --bg-amber-note: #392b1b;
+    --glass-highlight: rgba(189, 221, 241, 0.14);
+    --border-subtle: #395162;
+    --border-strong: #617e91;
+    --ink-primary: #eff6fb;
+    --ink-secondary: #c2d5e3;
+    --ink-muted: #a2bbce;
+    --aqua-50: #153746;
+    --aqua-100: #1a4558;
+    --aqua-500: #37c3df;
+    --aqua-600: #6dd8ec;
+    --aqua-700: #9ceafb;
+    --jade-50: #193b2d;
+    --jade-600: #70d297;
+    --jade-700: #a0e8b7;
+    --amber-50: #43331f;
+    --amber-300: #b98d40;
+    --amber-600: #f0c16d;
+    --amber-800: #ffda91;
+    --crimson-50: #42252e;
+    --crimson-300: #a95e68;
+    --crimson-600: #ffabb1;
+    --crimson-800: #ffc3c9;
+    --shadow-panel: 0 1px 2px #08101880, inset 0 1px 0 var(--glass-highlight);
+    --shadow-popover: 0 12px 28px #03070cc0;
+    --focus-ring: 0 0 0 2px var(--bg-app), 0 0 0 4px var(--aqua-500);
+  }
 }

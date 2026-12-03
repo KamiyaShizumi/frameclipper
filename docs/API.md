@@ -36,8 +36,12 @@ Rust 库的 `Tools::native_raw_frame` 接收源快照、索引、目标帧号和
 
 ## Windows 开发版桌面桥接
 
-宿主启动 `FrameClipper.Media.exe desktop-service <工具目录>`。输入沿用 `webview2-v1` 的 JSON RPC，并以 UTF-8 换行分隔。输出每条以 4 字节小端长度开头，后接 JSON 回复和可选的 PNG 字节。PNG 长度取自回复的预览元数据，由宿主转换成 WebView2 只读共享缓冲。每个窗口会话持有一个源修订和一份活动视频流索引，索引页最多 2,000 帧；缓存页在返回前复核文件标识、大小及修改时间，生成预览时再校验源文件完整摘要。
+宿主启动 `FrameClipper.Media.exe desktop-service <工具目录>`。输入沿用 `webview2-v1` 的 JSON RPC，并以 UTF-8 换行分隔。输出每条以 4 字节小端长度开头，后接 JSON 回复和可选的 PNG 字节。PNG 长度取自回复的预览元数据，由宿主转换成 WebView2 只读共享缓冲。每个窗口会话持有一个源修订和一份活动视频流索引，索引页最多 2,000 帧。扫描达到 500,000 帧时，返回可定位的前段和 `limit_reached: true`，总帧数保持未知。
 
 当前真实桥接支持本地目录和文件路径、媒体打开、分页索引、预览及取消、设置读取与写入和版本信息。粘贴完整媒体路径时，`listDirectory` 返回 `selected_file` 并预选该文件。未接入的导出和任务操作返回 `export_unavailable`。
 
-预览的尺寸和像素格式稳定区间在索引时计算。帧类型及像素格式的重复字串共享存储，桥接字段维持原有字符串格式。Windows 上探测、建索引和预览会尝试在本次操作期间持有禁止并发写入和重命名的只读句柄，先校验完整源摘要，再在释放句柄前检查文件元数据。无法取得兼容的共享方式时，操作前后仍各做一次完整校验。桌面宿主以 128 KiB 可复用缓冲分段写入 WebView2 共享缓冲，媒体管道等待期间允许界面继续处理消息。[Windows 文件共享规则](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) [WebView2 线程模型](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model)
+桌面预览对大于 2 MiB 的文件采用分布式抽样摘要，读取总量为 2 MiB，响应以 `identity.hash_scope: "sampled"` 标记。缓存页仍复核文件标识、大小和修改时间，索引与预览还会复核抽样摘要。抽样指纹可能无法发现采样范围外且保持文件大小、修改时间与标识不变的修改。CLI 媒体命令继续使用全文件 SHA-256。
+
+探测和索引通过 `rpc_progress` 报告与原 RPC 对应的阶段、已解码帧数及可选的百分比。百分比依据解码时间戳和已知媒体时长估算。持续收到进展时，界面继续等待。取消发送 `cancelMediaOperation` 并释放相应解码子进程。
+
+预览的尺寸和像素格式稳定区间在索引时计算，重复帧类型及像素格式字串共享存储。Windows 上探测、索引和预览会尝试持有禁止并发写入和重命名的只读句柄，在释放前复核元数据。无法取得兼容的共享方式时，操作结束后再次校验源身份。宿主以 128 KiB 可复用缓冲分段写入 WebView2 共享缓冲，等待媒体管道期间继续处理界面消息。[Windows 文件共享规则](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) [WebView2 线程模型](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/threading-model)

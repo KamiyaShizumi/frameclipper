@@ -19,6 +19,12 @@ void (async () => {
   const started = performance.now();
   try {
     const open = await waitFor(() => document.querySelector(".fc-topbar__actions button"), "the React workspace");
+    const scheme = window.__frameClipperExpectedScheme;
+    await waitFor(() => getComputedStyle(document.documentElement).colorScheme === scheme, "the selected appearance");
+    if (document.querySelector(".fc-badge--mock, .fc-devsim") ||
+        !document.querySelector(".fc-export-status") || document.querySelector(".fc-export-panel")) {
+      throw new Error("The Windows workspace exposed fixture controls");
+    }
     open.click();
     const input = await waitFor(() => document.querySelector('[role="dialog"] input.fc-mono'), "the file picker");
     await waitFor(() => document.querySelector('[role="listbox"] [role="option"]'), "the initial directory listing");
@@ -40,6 +46,7 @@ void (async () => {
       "the selection from a full file path",
     );
     option.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await waitFor(() => document.querySelector(".fc-media-progress [role=progressbar]"), "media loading feedback");
     const first = await waitFor(() => image()?.naturalWidth && image(), "the first real decoded frame");
     const firstUrl = first.src;
     const firstMs = Math.round(performance.now() - started);
@@ -90,11 +97,15 @@ void (async () => {
       () => document.querySelector('[role="dialog"]')?.textContent.match(/\d+\.\d+\.\d+\.\d{3} \(\d{4}\.\d{2}\)/)?.[0],
       "the build version in About",
     );
+    const about = document.querySelector('[role="dialog"]');
+    if (!about.textContent.includes("Copyright (C) 2026 KamiyaShizumi") || document.querySelector(".fc-media-progress")) {
+      throw new Error("The copyright notice or loading completion was missing");
+    }
     window.__frameClipperVerification = { ok: true, first_frame_ms: firstMs, next_frame_ms: stepMs,
       width: second.naturalWidth, height: second.naturalHeight, preview_changed: true, picker: true,
       preview_bytes: secondHash.bytes, bounded_preview: true, keyboard_pane_resize: !compact,
       compact, viewport: [innerWidth, innerHeight], restored_locale: restoredLocale,
-      full_file_path: true, locale: "en", version };
+      full_file_path: true, locale: "en", version, scheme, opening_progress: true, copyright: true };
   } catch (error) {
     window.__frameClipperVerification = { ok: false, error: String(error), page: document.body.innerText.slice(0, 1400) };
   }

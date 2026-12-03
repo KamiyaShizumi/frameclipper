@@ -3,7 +3,9 @@
 use crate::process::fingerprint;
 use crate::{Cancellation, Failure, Result};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File, Metadata};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,10 +16,30 @@ pub struct SourceIdentity {
     pub byte_length: u64,
     pub modified_unix_ns: String,
     pub sha256: String,
+    #[serde(skip_serializing_if = "FingerprintScope::is_full")]
+    hash_scope: FingerprintScope,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FingerprintScope {
+    #[default]
+    Full,
+    Sampled,
+}
+
+impl FingerprintScope {
+    fn is_full(&self) -> bool {
+        *self == Self::Full
+    }
 }
 
 impl SourceIdentity {
-    pub(crate) fn read(path: &Path, cancellation: &Cancellation) -> Result<Self> {
+    pub(crate) fn read(
+        path: &Path,
+        cancellation: &Cancellation,
+        scope: FingerprintScope,
+    ) -> Result<Self> {
         cancellation.check()?;
         let path = local_path(path)?;
         if !fs::metadata(&path)?.is_file() {
@@ -26,31 +48,54 @@ impl SourceIdentity {
         let mut file = File::open(&path)?;
         let before = file.metadata()?;
         let file_id = identity(&file);
-        let digest = fingerprint(&mut file, Some(cancellation))?;
+        const SAMPLE_SIZE: u64 = 256 * 1024;
+        const SAMPLES: u64 = 8;
+        let (sha256, hash_scope) =
+            if scope == FingerprintScope::Sampled && before.len() > SAMPLE_SIZE * SAMPLES {
+                let mut hasher = Sha256::new();
+                let mut buffer = vec![0; SAMPLE_SIZE as usize];
+                hasher.update(b"frame-clipper-sampled-v1");
+                hasher.update(before.len().to_le_bytes());
+                for part in 0..SAMPLES {
+                    cancellation.check()?;
+                    let width = before.len() - SAMPLE_SIZE;
+                    let steps = SAMPLES - 1;
+                    let offset = (width / steps) * part + (width % steps) * part / steps;
+                    file.seek(SeekFrom::Start(offset))?;
+                    file.read_exact(&mut buffer)?;
+                    hasher.update(offset.to_le_bytes());
+                    hasher.update(&buffer);
+                }
+                (format!("{:x}", hasher.finalize()), scope)
+            } else {
+                let digest = fingerprint(&mut file, Some(cancellation))?;
+                if before.len() != digest.bytes {
+                    return Err(source_changed());
+                }
+                (digest.sha256, FingerprintScope::Full)
+            };
         let after = file.metadata()?;
         let current = File::open(&path)?;
         let current_metadata = current.metadata()?;
-        if before.len() != digest.bytes
-            || !same_metadata(&before, &after)?
+        if !same_metadata(&before, &after)?
             || !same_metadata(&after, &current_metadata)?
             || file_id != identity(&current)
         {
-            return Err(Failure::new(
-                "source_changed",
-                "The media changed while it was being read.",
-            ));
+            return Err(source_changed());
         }
         Ok(Self {
             path,
             file_id,
             byte_length: after.len(),
             modified_unix_ns: unix_nanos(after.modified()?),
-            sha256: digest.sha256,
+            sha256,
+            hash_scope,
         })
     }
 
     pub(crate) fn recheck(&self, cancellation: &Cancellation) -> Result<()> {
-        if Self::read(&self.path, cancellation)? != *self {
+        self.recheck_metadata()?;
+        if Self::read(&self.path, cancellation, self.hash_scope)? != *self {
             return Err(Failure::new(
                 "source_changed",
                 "Reopen the media before using this index.",
@@ -91,6 +136,13 @@ impl SourceIdentity {
         }
         Ok(())
     }
+}
+
+fn source_changed() -> Failure {
+    Failure::new(
+        "source_changed",
+        "The media changed while it was being read.",
+    )
 }
 
 pub(crate) fn guard_source_read(path: &Path) -> Option<File> {

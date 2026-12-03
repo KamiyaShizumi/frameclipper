@@ -5,9 +5,12 @@ import type {
   ExportPlan,
   FrameAddress,
   FrontendTransport,
+  IndexPage,
   Locale,
+  MediaSource,
   Notice,
   SourceRef,
+  SourceStream,
   StillFormat,
   TaskSnapshot,
 } from "@contract";
@@ -86,8 +89,21 @@ export interface CancelPreviewRequest {
 }
 
 export interface DesktopFrontendTransport extends FrontendTransport {
+  openMedia(path: string, options?: MediaOperationOptions): Promise<MediaSource>;
+  getIndex(request: SourceStream & { first: number; limit: number }, options?: MediaOperationOptions): Promise<IndexPage>;
   cancelPreview?(request: CancelPreviewRequest): void;
   dispose?(): void;
+}
+
+export interface MediaProgress {
+  phase: "probing" | "indexing" | "preview";
+  frames: number;
+  percent: number | null;
+}
+
+export interface MediaOperationOptions {
+  signal?: AbortSignal;
+  onProgress?: (progress: MediaProgress) => void;
 }
 
 export interface HostBridgeConfig {

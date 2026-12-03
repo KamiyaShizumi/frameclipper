@@ -2,9 +2,9 @@
 
 use crate::index::read_frames;
 use crate::preview::{MAX_INPUT_PIXELS, dimensions, read_png};
-use crate::process::{PROBE_TIMEOUT, capture, fingerprint, run};
+use crate::process::{PROBE_TIMEOUT, RunLimit, capture, fingerprint, run};
 use crate::raw::MAX_RAW_PIXELS;
-use crate::source::{guard_source_read, local_path, runtime_temp};
+use crate::source::{FingerprintScope, guard_source_read, local_path, runtime_temp};
 use crate::{
     CONTRACT_VERSION, Cancellation, CommandRecord, Failure, Frame, FrameIndex, NativeRawFrame,
     PreviewPng, PreviewQuality, RawLayout, Result, SourceIdentity, TimeBase,
@@ -15,7 +15,8 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 const VERSION: &str = "9.1-essentials_build-www.gyan.dev";
 const FFMPEG_SHA256: &str = "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07";
@@ -24,6 +25,7 @@ const FFPROBE_SHA256: &str = "df0199f606faa88e9ad192732a7c3987acfb647663534c2977
 const DEMUXERS: &str = "asf,avi,dv,flv,matroska,mov,mpeg,mpegts,mpegvideo,mxf,nut,ogg,rm";
 const FRAME_FIELDS: &str = "frame=stream_index,pts,pkt_dts,best_effort_timestamp,duration,key_frame,pict_type,width,height,pix_fmt";
 const INDEX_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+type IndexProgress<'a> = &'a mut (dyn FnMut(usize, Option<u8>) + Send);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -155,9 +157,18 @@ impl Tools {
     }
 
     pub fn probe(&self, path: &Path, cancellation: &Cancellation) -> Result<MediaSource> {
+        self.probe_with_scope(path, cancellation, FingerprintScope::Full)
+    }
+
+    pub(crate) fn probe_with_scope(
+        &self,
+        path: &Path,
+        cancellation: &Cancellation,
+        scope: FingerprintScope,
+    ) -> Result<MediaSource> {
         let path = local_path(path)?;
         let guard = guard_source_read(&path);
-        let identity = SourceIdentity::read(&path, cancellation)?;
+        let identity = SourceIdentity::read(&path, cancellation, scope)?;
         let mut commands = Vec::new();
         let mut arguments = input_args();
         arguments.extend(args(&[
@@ -207,6 +218,16 @@ impl Tools {
         stream_index: u32,
         cancellation: &Cancellation,
     ) -> Result<FrameIndex> {
+        self.index_with_progress(source, stream_index, cancellation, None)
+    }
+
+    pub(crate) fn index_with_progress(
+        &self,
+        source: &MediaSource,
+        stream_index: u32,
+        cancellation: &Cancellation,
+        mut progress: Option<IndexProgress<'_>>,
+    ) -> Result<FrameIndex> {
         let stream = source
             .streams
             .iter()
@@ -227,25 +248,64 @@ impl Tools {
         ]));
         arguments.push(source.identity.path.as_os_str().to_owned());
         let mut commands = Vec::new();
+        let capped = AtomicBool::new(false);
+        let report_limit = progress.is_some().then_some(&capped);
+        let limit = report_limit.map_or(RunLimit::Deadline(INDEX_TIMEOUT), RunLimit::Output);
+        let seconds = |value: &Value| {
+            value
+                .as_str()
+                .and_then(|text| text.parse::<f64>().ok())
+                .filter(|value| value.is_finite() && *value > 0.0)
+        };
+        let stream_duration =
+            seconds(&stream.details["duration"]).or_else(|| seconds(&source.format["duration"]));
         let result = (|| {
             let frames = run(
                 &self.ffprobe,
                 &self.temp,
                 &arguments,
                 cancellation,
-                Some(INDEX_TIMEOUT),
-                |output| read_frames(output, stream_index),
+                limit,
+                |output| {
+                    let mut origin = None;
+                    let mut last_sent = None::<Instant>;
+                    let mut max_percent = None;
+                    read_frames(output, stream_index, report_limit, |frame| {
+                        if origin.is_none() {
+                            origin = frame.presentation_tick;
+                        }
+                        let Some(report) = progress.as_mut() else {
+                            return;
+                        };
+                        if last_sent.is_some_and(|time| time.elapsed() < Duration::from_millis(250))
+                        {
+                            return;
+                        }
+                        let percent = (|| {
+                            let ticks = i128::from(frame.presentation_tick?) - i128::from(origin?);
+                            let base = stream.time_base?;
+                            let seconds = ticks as f64 * f64::from(base.numerator)
+                                / f64::from(base.denominator);
+                            Some((100.0 * seconds / stream_duration?).clamp(0.0, 99.0) as u8)
+                        })();
+                        max_percent = max_percent.max(percent);
+                        report(frame.number, max_percent);
+                        last_sent = Some(Instant::now());
+                    })
+                },
                 &mut commands,
             )?;
             check_diagnostics(&commands)?;
             source.identity.finish_read(guard, cancellation)?;
-            Ok(FrameIndex::new(
+            let mut index = FrameIndex::new(
                 source.identity.sha256.clone(),
                 VERSION.into(),
                 stream_index,
                 stream.time_base,
                 frames,
-            ))
+            );
+            index.complete = !capped.load(Ordering::Acquire);
+            Ok(index)
         })();
         result.map_err(|error: Failure| error.with_commands(commands))
     }
@@ -322,7 +382,7 @@ impl Tools {
                 &self.temp,
                 &arguments,
                 cancellation,
-                Some(PROBE_TIMEOUT),
+                RunLimit::Deadline(PROBE_TIMEOUT),
                 |reader| {
                     let mut bytes = Vec::with_capacity(layout.byte_length + 1);
                     reader
@@ -401,7 +461,7 @@ impl Tools {
                 &self.temp,
                 &arguments,
                 cancellation,
-                Some(PROBE_TIMEOUT),
+                RunLimit::Deadline(PROBE_TIMEOUT),
                 |reader| read_png(reader, output),
                 &mut commands,
             )?;
@@ -549,7 +609,7 @@ fn text_output(
         temp,
         arguments,
         cancellation,
-        Some(PROBE_TIMEOUT),
+        RunLimit::Deadline(PROBE_TIMEOUT),
         capture,
         commands,
     )?;

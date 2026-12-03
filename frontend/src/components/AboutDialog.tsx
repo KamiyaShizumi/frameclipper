@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, FileText } from "lucide-react";
 import appIconUrl from "../../../art/icons/previews/A01/128.png";
 import licenseText from "../../../LICENSE?raw";
+import copyrightNotice from "../../../COPYRIGHT?raw";
 import type { AboutInfo, FrontendTransport } from "../core/contract.ts";
 import { useI18n } from "../i18n/index.tsx";
 import { FcBadge, FcButton, FcDialog } from "./ui/index.ts";
@@ -19,10 +20,18 @@ export function AboutDialog({ open, transport, onClose }: AboutDialogProps) {
   const [info, setInfo] = useState<AboutInfo | null>(null);
   const [showLicense, setShowLicense] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyright = copyrightNotice.split("\n", 1)[0].trim();
 
   useEffect(() => {
     if (!open) return;
-    void transport.getAbout().then(setInfo);
+    let active = true;
+    void transport.getAbout().then((result) => {
+      if (active) setInfo(result);
+    }).catch(() => {
+      if (active) setInfo(null);
+    });
+    return () => { active = false; };
   }, [open, transport]);
 
   const versionDisplay =
@@ -33,18 +42,19 @@ export function AboutDialog({ open, transport, onClose }: AboutDialogProps) {
   const copyDiagnostics = async () => {
     const diag = [
       `Application: ${info?.name ?? "Frame Clipper"}`,
-      `Mode: ${transport.mode}`,
       `Version: ${info?.version ?? "(unset)"}`,
       `Compiled ISO Week: ${info?.compiled_iso_week ?? "(unset)"}`,
       `Tool Version: ${info?.tool_version ?? "(unset)"}`,
       `License: ${info?.license ?? "GPL-3.0-or-later"}`,
+      copyright,
     ].join("\n");
     try {
-      await navigator.clipboard?.writeText(diag);
+      setCopyFailed(false);
+      await navigator.clipboard.writeText(diag);
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
     } catch {
-      // ignore
+      setCopyFailed(true);
     }
   };
 
@@ -108,7 +118,8 @@ export function AboutDialog({ open, transport, onClose }: AboutDialogProps) {
         </div>
 
         <div>
-          <FcButton size="sm" icon={<FileText size={13} />} onClick={() => setShowLicense((v) => !v)}>
+          <p className="fc-note-muted">{copyright}</p>
+          <FcButton size="sm" icon={<FileText size={13} />} aria-expanded={showLicense} onClick={() => setShowLicense((v) => !v)}>
             {t.aboutDialog.viewLicense}
           </FcButton>
           {showLicense && (
@@ -126,7 +137,7 @@ export function AboutDialog({ open, transport, onClose }: AboutDialogProps) {
                 whiteSpace: "pre-wrap",
               }}
             >
-              {licenseText}
+              {`${copyrightNotice.trim()}\n\n${licenseText}`}
             </pre>
           )}
         </div>
@@ -134,9 +145,10 @@ export function AboutDialog({ open, transport, onClose }: AboutDialogProps) {
         <div>
           <div style={{ fontWeight: 600, marginBottom: 4 }}>{t.aboutDialog.thirdPartyTitle}</div>
           <div style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-            React (MIT), lucide-react (ISC), IBM Plex Sans (SIL OFL 1.1), JetBrains Mono (SIL OFL 1.1)
+            React (MIT), lucide-react (ISC), IBM Plex Sans (SIL OFL 1.1), JetBrains Mono (SIL OFL 1.1), FFmpeg, Microsoft WebView2
           </div>
         </div>
+        {copyFailed && <p role="alert">{t.aboutDialog.copyFailed}</p>}
       </div>
     </FcDialog>
   );

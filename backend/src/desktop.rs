@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::source::{local_path, runtime_temp};
+use crate::source::{FingerprintScope, local_path, runtime_temp};
 use crate::{Cancellation, Failure, FrameIndex, MediaSource, PreviewQuality, Result, Tools};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -162,7 +163,11 @@ impl Session {
         let result = match request.method.as_str() {
             "openMedia" => {
                 let path = absolute(&payload["path"])?;
-                let source = self.tools.probe(&path, cancel)?;
+                send_progress(&request.rpc_id, "probing", 0, None)?;
+                let source =
+                    self.tools
+                        .probe_with_scope(&path, cancel, FingerprintScope::Sampled)?;
+                cancel.check()?;
                 self.revision += 1;
                 let reference = SourceRef {
                     source_id: format!("source-{}", self.revision),
@@ -184,13 +189,22 @@ impl Session {
                 if first == 0 || !(1..=PAGE_SIZE).contains(&limit) {
                     return Err(invalid());
                 }
-                let (_, _, index) = self.index_for(&reference, stream, cancel)?;
+                let mut progress = |frames, percent| {
+                    let _ = send_progress(&request.rpc_id, "indexing", frames, percent);
+                };
+                let (_, _, index) = self.index_for(&reference, stream, cancel, &mut progress)?;
                 let count = index.frames().len();
                 let start = first - 1;
                 let end = start.saturating_add(limit).min(count);
                 let frames = index.frames().get(start..end).ok_or_else(invalid)?;
-                json!({"source":reference,"stream_index":stream,"status":"complete","indexed_through":count,
-                    "frame_count":count,"origin_tick":index.origin_tick.map(|value| value.to_string()),
+                let status = if index.complete {
+                    "complete"
+                } else {
+                    "partial"
+                };
+                json!({"source":reference,"stream_index":stream,"status":status,"indexed_through":count,
+                    "frame_count":index.complete.then_some(count),"limit_reached":!index.complete,
+                    "origin_tick":index.origin_tick.map(|value| value.to_string()),
                     "time_base":index.time_base,"frames":frames})
             }
             "requestPreview" => {
@@ -201,7 +215,7 @@ impl Session {
                     _ => return Err(invalid()),
                 };
                 let (tools, source, index) =
-                    self.index_for(&key.source, key.stream_index, cancel)?;
+                    self.index_for(&key.source, key.stream_index, cancel, &mut |_, _| {})?;
                 let frame = match typed::<Address>(&payload["target"])? {
                     Address::Frame { number } => index.frame(number)?,
                     Address::Time { text } => index.frame_at_time(&text, false)?,
@@ -248,6 +262,7 @@ impl Session {
         reference: &SourceRef,
         stream: u32,
         cancel: &Cancellation,
+        progress: &mut (dyn FnMut(usize, Option<u8>) + Send),
     ) -> Result<(&Tools, &MediaSource, &FrameIndex)> {
         let (_, source) = self
             .source
@@ -264,7 +279,12 @@ impl Session {
             .as_ref()
             .is_none_or(|index| index.stream_index != stream)
         {
-            self.index = Some(self.tools.index(source, stream, cancel)?);
+            progress(0, None);
+            self.index =
+                Some(
+                    self.tools
+                        .index_with_progress(source, stream, cancel, Some(progress))?,
+                );
         } else if let Err(error) = source.identity.recheck_metadata() {
             self.index = None;
             return Err(error);
@@ -334,6 +354,18 @@ fn send(id: &str, reply: Result<Reply>) -> io::Result<()> {
             None,
         ),
     };
+    write_packet(envelope, binary)
+}
+
+fn send_progress(id: &str, phase: &str, frames: usize, percent: Option<u8>) -> io::Result<()> {
+    write_packet(
+        json!({"kind":"rpc_progress","protocol_version":1,"rpc_id":id,
+        "phase":phase,"frames":frames,"percent":percent}),
+        None,
+    )
+}
+
+fn write_packet(envelope: Value, binary: Option<BinaryPreview>) -> io::Result<()> {
     let header =
         json!({"reply":envelope,"preview":binary.as_ref().map(|item| &item.metadata)}).to_string();
     let mut stdout = io::stdout().lock();
@@ -365,6 +397,8 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
         revision: 0,
     };
     let active: Arc<Mutex<ActivePreview>> = Arc::new(Mutex::new(None));
+    let operations = Arc::new(Mutex::new(HashMap::<String, Arc<Cancellation>>::new()));
+    let worker_operations = Arc::clone(&operations);
     let (sender, receiver) = mpsc::sync_channel::<(Request, Arc<Cancellation>)>(32);
     let closing = Arc::clone(&shutdown);
     let worker = std::thread::spawn(move || {
@@ -373,6 +407,9 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
                 break;
             }
             let reply = session.handle(&request, &cancel);
+            if matches!(request.method.as_str(), "openMedia" | "getIndex") {
+                worker_operations.lock().unwrap().remove(&request.rpc_id);
+            }
             if send(&request.rpc_id, reply).is_err() {
                 break;
             }
@@ -406,6 +443,14 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
                 continue;
             }
             let cancel = match request.method.as_str() {
+                "cancelMediaOperation" => {
+                    if let Some(id) = request.payload["target_rpc_id"].as_str()
+                        && let Some(token) = operations.lock().unwrap().get(id)
+                    {
+                        token.cancel();
+                    }
+                    continue;
+                }
                 "cancelPreview" => {
                     if let Ok(key) = typed::<PreviewKey>(&request.payload) {
                         let mut current = active.lock().unwrap();
@@ -432,16 +477,25 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
                     }
                     token
                 }
-                "openMedia" => {
-                    if let Some((_, old)) = active.lock().unwrap().take() {
+                "openMedia" | "getIndex" => {
+                    if request.method == "openMedia"
+                        && let Some((_, old)) = active.lock().unwrap().take()
+                    {
                         old.cancel();
                     }
-                    Arc::clone(&shutdown)
+                    let mut operations = operations.lock().unwrap();
+                    if operations.contains_key(&request.rpc_id) {
+                        continue;
+                    }
+                    let token = Arc::new(Cancellation::default());
+                    operations.insert(request.rpc_id.clone(), Arc::clone(&token));
+                    token
                 }
                 _ => Arc::clone(&shutdown),
             };
             if let Err(mpsc::TrySendError::Full((request, _))) = sender.try_send((request, cancel))
             {
+                operations.lock().unwrap().remove(&request.rpc_id);
                 send(
                     &request.rpc_id,
                     Err(Failure::new("host_busy", "The media service is busy.")),
@@ -450,6 +504,9 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
         }
     })();
     shutdown.cancel();
+    for token in operations.lock().unwrap().values() {
+        token.cancel();
+    }
     if let Some((_, old)) = active.lock().unwrap().take() {
         old.cancel();
     }
