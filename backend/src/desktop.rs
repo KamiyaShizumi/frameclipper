@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::demand::{Address, DemandContext, DemandState, unconfirmed};
 use crate::desktop_index::ProgressiveIndex;
+use crate::index_cache::{CACHE_BYTES, IndexCache};
 use crate::source::{FingerprintScope, local_path, runtime_temp};
 use crate::{Cancellation, Failure, FrameIndex, MediaSource, PreviewQuality, Result, Tools};
 use serde::{Deserialize, Serialize};
@@ -36,11 +38,12 @@ struct PreviewKey {
     request_id: String,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Address {
-    Frame { number: usize },
-    Time { text: String },
+#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum IndexMode {
+    #[default]
+    OnDemand,
+    Full,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -51,6 +54,8 @@ struct Settings {
     output_directory: Option<String>,
     precision: String,
     validation: String,
+    #[serde(default)]
+    index_mode: IndexMode,
     shortcuts: std::collections::BTreeMap<String, String>,
 }
 
@@ -62,6 +67,7 @@ impl Default for Settings {
             output_directory: None,
             precision: "ms".into(),
             validation: "default".into(),
+            index_mode: IndexMode::OnDemand,
             shortcuts: Default::default(),
         }
     }
@@ -72,6 +78,9 @@ struct Session {
     source: Option<(SourceRef, Arc<MediaSource>)>,
     index: Option<FrameIndex>,
     progressive_index: Option<ProgressiveIndex>,
+    demand: DemandState,
+    forced_full: Option<u32>,
+    index_cache: IndexCache,
     revision: u64,
     root: PathBuf,
     settings: Settings,
@@ -166,6 +175,8 @@ impl Session {
             "openMedia" => {
                 let path = absolute(&payload["path"])?;
                 self.progressive_index = None;
+                self.forced_full = None;
+                self.demand = DemandState::default();
                 send_progress(&request.rpc_id, "probing", 0, None)?;
                 let source =
                     self.tools
@@ -191,6 +202,24 @@ impl Session {
                 let limit = typed::<usize>(&payload["limit"])?;
                 if first == 0 || !(1..=PAGE_SIZE).contains(&limit) {
                     return Err(invalid());
+                }
+                if payload["use_index_mode"].as_bool() == Some(true) && self.on_demand(stream) {
+                    let source = self.media_for(&reference)?;
+                    source.identity.recheck_metadata()?;
+                    let base = Tools::video_stream(source, stream)?.time_base;
+                    if self
+                        .progressive_index
+                        .as_ref()
+                        .is_some_and(|job| job.stream != stream)
+                    {
+                        self.progressive_index = None;
+                    }
+                    return Ok((
+                        json!({"source":reference,"stream_index":stream,"status":"partial",
+                        "on_demand":true,"indexing":false,"indexed_through":0,"frame_count":null,"origin_tick":null,
+                        "time_base":base,"frames":[]}),
+                        None,
+                    ));
                 }
                 if payload["progressive"].as_bool() == Some(true) {
                     return Ok((
@@ -228,7 +257,28 @@ impl Session {
                 {
                     job.stop();
                 }
+                if self.settings.index_mode == IndexMode::OnDemand
+                    && self.forced_full == Some(stream)
+                {
+                    self.forced_full = None;
+                }
                 Value::Null
+            }
+            "startFullIndex" => {
+                let reference = typed::<SourceRef>(&payload["source"])?;
+                let stream = typed::<u32>(&payload["stream_index"])?;
+                Tools::video_stream(self.media_for(&reference)?, stream)?;
+                if self
+                    .progressive_index
+                    .as_ref()
+                    .is_some_and(ProgressiveIndex::stop_requested)
+                {
+                    self.progressive_index = None;
+                }
+                if self.settings.index_mode == IndexMode::OnDemand {
+                    self.forced_full = Some(stream);
+                }
+                self.progressive_page(&reference, stream, 1, 1)?
             }
             "requestPreview" => {
                 let key = typed::<PreviewKey>(payload)?;
@@ -238,6 +288,22 @@ impl Session {
                     _ => return Err(invalid()),
                 };
                 let target = typed::<Address>(&payload["target"])?;
+                let use_mode = payload["use_index_mode"].as_bool() == Some(true);
+                let on_demand = use_mode && self.on_demand(key.stream_index);
+                let supplementary = use_mode
+                    && match target {
+                        Address::Relative { .. } | Address::Last => true,
+                        Address::Time { .. } => {
+                            self.progressive_index.as_ref().is_some_and(|job| {
+                                job.stream == key.stream_index
+                                    && job.state.lock().unwrap().ready.is_none()
+                            })
+                        }
+                        Address::Frame { .. } => false,
+                    };
+                if on_demand || supplementary {
+                    return self.preview_on_demand(&key, request, target, quality, cancel);
+                }
                 let (frame, preview) = if let Some(job) = self
                     .progressive_index
                     .as_ref()
@@ -260,6 +326,7 @@ impl Session {
                                     .frame_for_decode(index.frame_at_time(&text, false)?.number)?
                                     .clone()
                             }
+                            _ => return Err(invalid()),
                         }
                     };
                     let preview = self.tools.preview_indexed_frame(
@@ -276,6 +343,7 @@ impl Session {
                     let frame = match target {
                         Address::Frame { number } => index.frame(number)?,
                         Address::Time { text } => index.frame_at_time(&text, false)?,
+                        _ => return Err(invalid()),
                     };
                     let preview =
                         tools.preview_png(source, index, frame.number, quality, cancel)?;
@@ -297,6 +365,12 @@ impl Session {
                 ));
             }
             "getSettings" => json!(self.settings),
+            "getIndexCache" | "clearIndexCache" => {
+                if request.method == "clearIndexCache" {
+                    self.index_cache.clear()?;
+                }
+                json!({"used_bytes":self.index_cache.size()?, "limit_bytes":CACHE_BYTES})
+            }
             "patchSettings" => self.patch_settings(payload)?,
             "getAbout" => {
                 let info: Value =
@@ -315,6 +389,135 @@ impl Session {
             _ => return Err(invalid()),
         };
         Ok((result, None))
+    }
+
+    fn on_demand(&self, stream: u32) -> bool {
+        self.settings.index_mode == IndexMode::OnDemand && self.forced_full != Some(stream)
+    }
+
+    fn preview_on_demand(
+        &mut self,
+        key: &PreviewKey,
+        request: &Request,
+        target: Address,
+        quality: PreviewQuality,
+        cancel: &Cancellation,
+    ) -> Result<Reply> {
+        let source = Arc::clone(self.media_for(&key.source)?);
+        let progress = |frames| {
+            let _ = send_progress(&request.rpc_id, "indexing", frames, None);
+        };
+        let cx = DemandContext {
+            cache: &self.index_cache,
+            tools: &self.tools,
+            source: &source,
+            stream: key.stream_index,
+            cancellation: cancel,
+            progress: &progress,
+        };
+        let known = if let Address::Frame { number } = target {
+            self.progressive_index
+                .as_ref()
+                .filter(|job| job.stream == key.stream_index)
+                .and_then(|job| {
+                    let state = job.state.lock().unwrap();
+                    let origin = state
+                        .ready
+                        .as_ref()
+                        .and_then(|index| index.origin_tick)
+                        .or_else(|| {
+                            state
+                                .frames
+                                .first()
+                                .and_then(|frame| frame.presentation_tick)
+                        });
+                    state.frame(number).ok().map(|frame| (frame, origin))
+                })
+        } else {
+            None
+        };
+        let (mut frame, preview, origin, absolute, eof, cache_hit) = if let Some((frame, origin)) =
+            known
+        {
+            let preview = self.tools.preview_indexed_frame(
+                &source,
+                key.stream_index,
+                &frame,
+                quality,
+                cancel,
+            )?;
+            self.demand
+                .remember_frame(&cx, key.request_id.clone(), frame.clone(), origin)?;
+            let absolute = Some(frame.number);
+            (frame, preview, origin, absolute, false, true)
+        } else {
+            let selected = self.demand.locate(
+                &cx,
+                target,
+                request.payload["wider"].as_bool() == Some(true),
+            )?;
+            let frame = selected.frame()?;
+            let position = selected.render_position()?;
+            let render = |position| {
+                self.tools.preview_at_position(
+                    &source,
+                    key.stream_index,
+                    &frame,
+                    quality,
+                    cancel,
+                    position,
+                )
+            };
+            let preview = render(position)
+                .or_else(|error| {
+                    // An open GOP can yield reference errors at one seek point.
+                    // Retry from a different point with the same PTS and strict
+                    // diagnostics. An unsuccessful retry never confirms a frame.
+                    if error.code == "media_decode_reported_error"
+                        && let Some(recovery) = selected.recovery_position(position)
+                    {
+                        return render(recovery);
+                    }
+                    Err(error)
+                })
+                .map_err(|error| match error.code {
+                    "png_invalid" | "tool_timeout" | "preview_invalid" => unconfirmed(),
+                    "media_decode_reported_error"
+                        if matches!(position, crate::media::PreviewPosition::Timestamp { .. }) =>
+                    {
+                        unconfirmed()
+                    }
+                    _ => error,
+                })?;
+            let (origin, absolute, eof, cache_hit) = (
+                selected.origin(),
+                selected.absolute(),
+                selected.is_eof(),
+                selected.cache_hit,
+            );
+            self.demand.remember(key.request_id.clone(), selected);
+            (frame, preview, origin, absolute, eof, cache_hit)
+        };
+        cancel.check()?;
+        frame.number = absolute.unwrap_or_default();
+        let mut frame = json!(&frame);
+        if absolute.is_none() {
+            frame["number"] = Value::Null;
+        }
+        let metadata = json!({"protocol_version":1,"kind":"preview_buffer","request_id":key.request_id,
+            "source":key.source,"stream_index":key.stream_index,"quality":request.payload["quality"],
+            "mime_type":"image/png","byte_length":preview.bytes.len()});
+        let result = json!({"request_id":key.request_id,"source":key.source,"stream_index":key.stream_index,
+            "requested":request.payload["target"], "quality":request.payload["quality"],"frame":frame,"accuracy":"confirmed",
+            "origin_tick":origin.map(|tick| tick.to_string()), "time_base":Tools::video_stream(&source, key.stream_index)?.time_base,
+            "cache_hit":cache_hit, "end_of_stream":eof, "image":{"kind":"local_handle","handle":key.request_id}});
+        Ok((
+            result,
+            Some(BinaryPreview {
+                metadata,
+                bytes: preview.bytes,
+            }),
+        ))
     }
 
     fn media_for(&self, reference: &SourceRef) -> Result<&Arc<MediaSource>> {
@@ -425,7 +628,12 @@ impl Session {
         for (key, value) in payload["patch"].as_object().ok_or_else(invalid)? {
             if !matches!(
                 key.as_str(),
-                "locale" | "output_directory" | "precision" | "validation" | "shortcuts"
+                "locale"
+                    | "output_directory"
+                    | "precision"
+                    | "validation"
+                    | "shortcuts"
+                    | "index_mode"
             ) {
                 return Err(invalid());
             }
@@ -459,6 +667,16 @@ impl Session {
             let _ = fs::remove_file(&staging);
         }
         saved?;
+        if self.settings.index_mode != next.index_mode {
+            self.forced_full = None;
+            if next.index_mode == IndexMode::OnDemand {
+                if let Some(job) = &self.progressive_index {
+                    job.stop();
+                }
+            } else {
+                self.progressive_index = None;
+            }
+        }
         self.settings = next;
         Ok(merged)
     }
@@ -512,11 +730,14 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
     };
     let mut session = Session {
         tools,
+        index_cache: IndexCache::new(&root),
         root,
         settings,
         source: None,
         index: None,
         progressive_index: None,
+        demand: DemandState::default(),
+        forced_full: None,
         revision: 0,
     };
     let active: Arc<Mutex<ActivePreview>> = Arc::new(Mutex::new(None));

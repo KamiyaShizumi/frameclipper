@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod demand;
 mod desktop;
 mod desktop_index;
 mod index;
+mod index_cache;
 mod media;
 mod preview;
 mod process;

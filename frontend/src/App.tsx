@@ -8,6 +8,7 @@ import { DevSimBar } from "./components/DevSimBar.tsx";
 import { ExportPanel, type ExportFormState } from "./components/ExportPanel.tsx";
 import { ExportPlanCard } from "./components/ExportPlanCard.tsx";
 import { FrameTimeline } from "./components/FrameTimeline.tsx";
+import { TimeTimeline } from "./components/TimeTimeline.tsx";
 import { JumpToDialog } from "./components/JumpToDialog.tsx";
 import { MediaSummaryBar } from "./components/MediaSummaryBar.tsx";
 import { PathPickerDialog } from "./components/PathPickerDialog.tsx";
@@ -30,6 +31,7 @@ import type {
   MediaSource,
   Notice,
   PreviewGuard,
+  PreviewAddress,
   PreviewHandleResolver,
   PreviewResult,
   Settings,
@@ -45,7 +47,7 @@ import {
   shouldAcceptPreview,
 } from "./core/state.ts";
 import { loadSplitRatio, loadTimelineView, saveSplitRatio } from "./core/storage.ts";
-import { expandIntervalTargets, parseAddressToken, parseBatchTargets } from "./core/time.ts";
+import { expandIntervalTargets, parseAddressToken, parseBatchTargets, parseTimeToNanoseconds } from "./core/time.ts";
 import { I18nContext, getDictionary } from "./i18n/index.tsx";
 
 const INITIAL_SETTINGS: Settings = {
@@ -133,6 +135,8 @@ export function App({
   const [previewSubtitles, setPreviewSubtitles] = useState(false);
   const [statusWarning, setStatusWarning] = useState<string | null>(null);
   const [mediaOperation, setMediaOperation] = useState<(MediaProgress & { filename: string }) | null>(null);
+  const [seekProgress, setSeekProgress] = useState<MediaProgress | null>(null);
+  const [seekRetry, setSeekRetry] = useState<{ target: PreviewAddress; wider: boolean } | null>(null);
 
   const [stepGear, setStepGear] = useState<StepGear>(1);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -168,6 +172,7 @@ export function App({
   const mediaOperationRef = useRef<AbortController | null>(null);
   const mediaGeneration = useRef(0);
   const inFlightPreviewRef = useRef<CancelPreviewRequest | null>(null);
+  const relativeStepRef = useRef<{ request_id: string; offset: number } | null>(null);
   const activeLocalHandleRef = useRef<string | null>(null);
   const reqSeqRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
@@ -245,13 +250,16 @@ export function App({
       try {
         const updated = await transport.patchSettings(settings.revision, patch);
         setSettings(updated);
+        return updated;
       } catch (err) {
         const n = err as Partial<Notice>;
-        if (n?.code === "settings_stale") {
+        if (n?.code === "settings_stale" || n?.code === "settings_conflict") {
           const latest = await transport.getSettings();
           const updated = await transport.patchSettings(latest.revision, patch);
           setSettings(updated);
+          return updated;
         }
+        return null;
       }
     },
     [settings.revision, transport],
@@ -261,10 +269,12 @@ export function App({
     async (
       source: MediaSource,
       streamIndex: number,
-      target: FrameAddress,
+      target: PreviewAddress,
       quality: "fit" | "original",
+      wider = false,
     ): Promise<string | null> => {
       cancelInFlightPreview();
+      if (target.kind !== "relative") relativeStepRef.current = null;
       const request_id = `req-${++reqSeqRef.current}`;
       const guard: PreviewGuard = {
         request_id,
@@ -279,6 +289,8 @@ export function App({
         stream_index: streamIndex,
       };
       setStatusWarning(null);
+      setSeekRetry(null);
+      if (transport.mode === "live") setSeekProgress({ phase: "seeking", frames: 0, percent: null });
       try {
         const result = await transport.requestPreview({
           source: source.source,
@@ -286,7 +298,10 @@ export function App({
           request_id,
           target,
           quality,
-        });
+          ...(wider ? { wider } : {}),
+        }, { onProgress: ({ frames, percent }) => {
+          if (previewGuardRef.current?.request_id === request_id) setSeekProgress({ phase: "seeking", frames, percent });
+        } });
         if (inFlightPreviewRef.current?.request_id === request_id) {
           inFlightPreviewRef.current = null;
         }
@@ -301,6 +316,13 @@ export function App({
           previewHandleResolver.release?.(activeLocalHandleRef.current);
         }
         activeLocalHandleRef.current = nextHandle;
+        if (result.origin_tick !== undefined) {
+          setIndexPage((previous) => previous?.source.source_id === result.source.source_id &&
+              previous.stream_index === result.stream_index
+            ? { ...previous, origin_tick: result.origin_tick ?? previous.origin_tick,
+                time_base: result.time_base ?? previous.time_base }
+            : previous);
+        }
         setPreview(result);
         return null;
       } catch (err) {
@@ -308,14 +330,23 @@ export function App({
           inFlightPreviewRef.current = null;
         }
         const code = (err as Partial<Notice>)?.code;
-        if (code === "preview_cancelled") {
+        if (code === "preview_cancelled" || code === "cancelled") {
           return null;
         }
         const msg = formatErrorNotice(err);
         if (previewGuardRef.current?.request_id === request_id) {
           setStatusWarning(msg);
+          if (code === "index_seek_unconfirmed") {
+            setSeekRetry({ target, wider });
+            setJumpOpen(false);
+          }
         }
         return msg;
+      } finally {
+        if (previewGuardRef.current?.request_id === request_id) {
+          setSeekProgress(null);
+          relativeStepRef.current = null;
+        }
       }
     },
     [cancelInFlightPreview, formatErrorNotice, previewHandleResolver, transport],
@@ -363,7 +394,7 @@ export function App({
           if (options.signal?.aborted) return;
           page = await loadIndexPage(source, streamIndex, 1, options);
         }
-        if (options.signal?.aborted || !page.frames.length) return;
+        if (options.signal?.aborted || (!page.on_demand && !page.frames.length)) return;
         options.onProgress?.({ phase: "preview", frames: 0, percent: null });
         await requestFramePreview(source, streamIndex, { kind: "frame", number: 1 }, quality);
       } finally {
@@ -379,6 +410,8 @@ export function App({
     previewGuardRef.current = null;
     cancelInFlightPreview();
     setMediaOperation(null);
+    setSeekProgress(null);
+    relativeStepRef.current = null;
   }, [cancelInFlightPreview]);
 
   const runMediaOperation = useCallback(async (
@@ -467,7 +500,7 @@ export function App({
             { ...stream, first: currentIndexStart, limit: indexPageSize }, { signal: controller.signal },
           );
           if (controller.signal.aborted || mediaGeneration.current !== generation) return;
-          setIndexPage((current) => current?.frames[0]?.number === currentIndexStart ? page : current);
+          setIndexPage((current) => (current?.frames[0]?.number ?? 1) === currentIndexStart ? page : current);
         } else {
           setIndexPage((current) => current ? { ...summary, frames: current.frames } : current);
         }
@@ -488,29 +521,42 @@ export function App({
     media, shownIndexFrames, transport]);
 
   const currentFrameNumber = preview?.frame.number ?? null;
+  const demandNavigation = indexPage?.on_demand === true || preview?.frame.number === null;
 
   const handleStep = useCallback(
     async (delta: number) => {
-      if (!media || activeStreamIndex === null || !indexPage || currentFrameNumber === null) return;
+      if (!media || activeStreamIndex === null || !indexPage || !preview) return;
       setIsPlaying(false);
+      if (demandNavigation) {
+        const queued = relativeStepRef.current;
+        const offset = Math.max(-120, Math.min(120, (queued?.request_id === preview.request_id ? queued.offset : 0) + delta));
+        relativeStepRef.current = { request_id: preview.request_id, offset };
+        await requestFramePreview(media, activeStreamIndex, { kind: "relative", request_id: preview.request_id, offset }, previewQuality);
+        return;
+      }
+      if (currentFrameNumber === null) return;
       const maxFrame = indexPage.indexed_through;
       const targetNum = Math.max(1, Math.min(maxFrame, currentFrameNumber + delta));
       await ensureFramePageLoaded(media, activeStreamIndex, targetNum, indexPage);
       await requestFramePreview(media, activeStreamIndex, { kind: "frame", number: targetNum }, previewQuality);
     },
-    [activeStreamIndex, currentFrameNumber, ensureFramePageLoaded, indexPage, media, previewQuality, requestFramePreview],
+    [activeStreamIndex, currentFrameNumber, demandNavigation, ensureFramePageLoaded, indexPage, media, preview, previewQuality, requestFramePreview],
   );
 
   const handleJumpFirst = useCallback(async () => {
     if (!media || activeStreamIndex === null) return;
     setIsPlaying(false);
-    await ensureFramePageLoaded(media, activeStreamIndex, 1, indexPage);
+    if (!indexPage?.on_demand) await ensureFramePageLoaded(media, activeStreamIndex, 1, indexPage);
     await requestFramePreview(media, activeStreamIndex, { kind: "frame", number: 1 }, previewQuality);
   }, [activeStreamIndex, ensureFramePageLoaded, indexPage, media, previewQuality, requestFramePreview]);
 
   const handleJumpLast = useCallback(async () => {
     if (!media || activeStreamIndex === null || !indexPage) return;
     setIsPlaying(false);
+    if (indexPage.on_demand) {
+      await requestFramePreview(media, activeStreamIndex, { kind: "last" }, previewQuality);
+      return;
+    }
     if (indexPage.status === "partial" || indexPage.frame_count === null) {
       setStatusWarning(
         formatErrorNotice({ code: "index_incomplete", details: { indexed_through: indexPage.indexed_through } }),
@@ -526,11 +572,31 @@ export function App({
     );
   }, [activeStreamIndex, ensureFramePageLoaded, formatErrorNotice, indexPage, media, previewQuality, requestFramePreview]);
 
+  const seekByTime = useCallback((seconds: string) => {
+    if (!media || activeStreamIndex === null) return;
+    setIsPlaying(false);
+    void requestFramePreview(media, activeStreamIndex, { kind: "time", text: seconds }, previewQuality);
+  }, [activeStreamIndex, media, previewQuality, requestFramePreview]);
+
   // Playback loop (steps through indexed frames using their duration)
   useEffect(() => {
-    if (!isPlaying || !media || activeStreamIndex === null || !indexPage || currentFrameNumber === null) {
+    if (!isPlaying || !media || activeStreamIndex === null || !indexPage || !preview) {
       return;
     }
+    if (demandNavigation) {
+      if (preview.end_of_stream) {
+        setIsPlaying(false);
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        void requestFramePreview(media, activeStreamIndex,
+          { kind: "relative", request_id: preview.request_id, offset: 1 }, previewQuality).then((error) => {
+            if (error) setIsPlaying(false);
+          });
+      }, 150);
+      return () => window.clearTimeout(timer);
+    }
+    if (currentFrameNumber === null) return;
     if (currentFrameNumber >= indexPage.indexed_through) {
       setIsPlaying(false);
       return;
@@ -542,7 +608,7 @@ export function App({
       );
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [activeStreamIndex, currentFrameNumber, ensureFramePageLoaded, indexPage, isPlaying, media, previewQuality, requestFramePreview]);
+  }, [activeStreamIndex, currentFrameNumber, demandNavigation, ensureFramePageLoaded, indexPage, isPlaying, media, preview, previewQuality, requestFramePreview]);
 
   const handleRunPreflight = useCallback(async () => {
     if (!media || activeStreamIndex === null) return;
@@ -811,7 +877,21 @@ export function App({
   const inspectedTask = inspectedTaskId ? (tasks[inspectedTaskId] ?? null) : null;
   const isMock = transport.mode === "mock";
   const filename = media ? (media.identity.path.split(/[\\/]/).at(-1) ?? media.identity.path) : null;
-  const visibleMediaProgress = mediaOperation ?? (indexingInBackground && indexPage && filename ? {
+  const streamDetails = media?.streams.find((stream) => stream.index === activeStreamIndex)?.details;
+  const tags = streamDetails?.tags as Record<string, unknown> | undefined;
+  const taggedEnd = typeof tags?.DURATION === "string" ? parseTimeToNanoseconds(tags.DURATION) : null;
+  const taggedDuration = taggedEnd === null ? NaN : Number(taggedEnd) / 1e9 - Number(streamDetails?.start_time ?? 0);
+  const streamDuration = Number(streamDetails?.duration);
+  const timelineDuration = streamDuration > 0 ? streamDuration
+    : taggedDuration > 0 ? taggedDuration : Number(media?.format.duration ?? NaN);
+  const timeBase = preview?.time_base ?? indexPage?.time_base;
+  const originTick = preview?.origin_tick ?? indexPage?.origin_tick;
+  const presentationTick = preview?.frame.presentation_tick;
+  const timelinePosition = timeBase && originTick != null && presentationTick != null
+    ? Number(BigInt(presentationTick) - BigInt(originTick)) * timeBase.numerator / timeBase.denominator
+    : null;
+  const visibleMediaProgress = mediaOperation ?? (seekProgress && filename ? { ...seekProgress, filename } : null)
+    ?? (indexingInBackground && indexPage && filename ? {
     filename,
     phase: "indexing" as const,
     frames: indexPage.indexed_through,
@@ -819,10 +899,26 @@ export function App({
   } : null);
 
   const stopVisibleProgress = () => {
-    if (mediaOperation) cancelMediaOperation();
+    if (mediaOperation || seekProgress) cancelMediaOperation();
     else if (media && activeStreamIndex !== null) {
       void transport.cancelIndex?.({ source: media.source, stream_index: activeStreamIndex })
+        .then(() => loadIndexPage(media, activeStreamIndex, 1))
         .catch((error) => setStatusWarning(formatErrorNotice(error)));
+    }
+  };
+
+  const buildFullIndex = async () => {
+    if (!media || activeStreamIndex === null || !transport.startFullIndex) return;
+    const generation = mediaGeneration.current;
+    try {
+      const page = await transport.startFullIndex({ source: media.source, stream_index: activeStreamIndex });
+      if (mediaGeneration.current === generation) {
+        setIndexPage(page);
+        setSeekRetry(null);
+        setStatusWarning(null);
+      }
+    } catch (error) {
+      if (mediaGeneration.current === generation) setStatusWarning(formatErrorNotice(error));
     }
   };
 
@@ -884,6 +980,18 @@ export function App({
             {indexPage?.limit_reached && (
               <p role="status" className="fc-index-limit">{t.mediaOpen.frameLimit(indexPage.indexed_through)}</p>
             )}
+            {seekRetry && media && activeStreamIndex !== null && (
+              <div className="fc-index-limit fc-index-actions">
+                <span role="status">{t.indexOptions.seekFailed}</span>
+                {!seekRetry.wider && <button type="button" className="fc-btn fc-btn--sm"
+                  onClick={() => void requestFramePreview(media, activeStreamIndex, seekRetry.target, previewQuality, true)}>
+                  {t.indexOptions.expand}
+                </button>}
+                <button type="button" className="fc-btn fc-btn--sm" onClick={() => void buildFullIndex()}>
+                  {t.indexOptions.buildFull}
+                </button>
+              </div>
+            )}
 
             <PreviewViewport
               media={media}
@@ -892,7 +1000,9 @@ export function App({
               quality={previewQuality}
               onChangeQuality={(q) => {
                 setPreviewQuality(q);
-                if (media && activeStreamIndex !== null && currentFrameNumber !== null) {
+                if (media && activeStreamIndex !== null && preview && demandNavigation) {
+                  void requestFramePreview(media, activeStreamIndex, { kind: "relative", request_id: preview.request_id, offset: 0 }, q);
+                } else if (media && activeStreamIndex !== null && currentFrameNumber !== null) {
                   void requestFramePreview(media, activeStreamIndex, { kind: "frame", number: currentFrameNumber }, q);
                 }
               }}
@@ -953,7 +1063,12 @@ export function App({
               onOpenJumpDialog={() => setJumpOpen(true)}
             />
 
-            <FrameTimeline
+            {indexPage?.on_demand ? (
+              <TimeTimeline duration={timelineDuration} position={timelinePosition} preview={preview}
+                onSeek={seekByTime} onLast={() => void handleJumpLast()}
+                onStep={(direction) => void handleStep(stepGear * direction)}
+                onBuildFull={() => void buildFullIndex()} />
+            ) : <FrameTimeline
               media={media}
               index={indexPage}
               pageSize={indexPageSize}
@@ -973,7 +1088,7 @@ export function App({
                   void loadIndexPage(media, activeStreamIndex, firstFrame);
                 }
               }}
-            />
+            />}
           </div>
 
           {!isFullscreen && (
@@ -1172,10 +1287,13 @@ export function App({
 
         <JumpToDialog
           open={jumpOpen}
-          onClose={() => setJumpOpen(false)}
+          onClose={() => {
+            if (inFlightPreviewRef.current) cancelMediaOperation();
+            setJumpOpen(false);
+          }}
           onJump={async (target) => {
             if (!media || activeStreamIndex === null) return null;
-            if (target.kind === "frame") {
+            if (target.kind === "frame" && !indexPage?.on_demand) {
               await ensureFramePageLoaded(media, activeStreamIndex, target.number, indexPage);
             }
             return requestFramePreview(media, activeStreamIndex, target, previewQuality);
@@ -1188,9 +1306,30 @@ export function App({
           open={settingsOpen}
           settings={settings}
           showFixtureSettings={isMock}
+          getIndexCache={transport.getIndexCache}
+          clearIndexCache={transport.clearIndexCache}
           onClose={() => setSettingsOpen(false)}
           onSave={async (patch) => {
-            await patchSettingsSafe(patch);
+            const modeChanged = patch.index_mode !== undefined && patch.index_mode !== (settings.index_mode ?? "on_demand");
+            if (modeChanged) {
+              cancelMediaOperation();
+              setIsPlaying(false);
+              setSeekRetry(null);
+            }
+            const updated = await patchSettingsSafe(patch);
+            if (!updated) throw new Error(t.indexOptions.settingsError);
+            if (modeChanged && media && activeStreamIndex !== null) {
+              const page = await loadIndexPage(media, activeStreamIndex, 1);
+              if (page.on_demand) {
+                setIndexPage({ ...page, origin_tick: originTick ?? page.origin_tick, time_base: timeBase ?? page.time_base });
+                if (preview) {
+                  const target: PreviewAddress = preview.frame.number === null
+                    ? { kind: "relative", request_id: preview.request_id, offset: 0 }
+                    : { kind: "frame", number: preview.frame.number };
+                  void requestFramePreview(media, activeStreamIndex, target, previewQuality);
+                }
+              }
+            }
             showToast(t.toasts.settingsSaved);
           }}
           onBrowseDefaultDir={() =>

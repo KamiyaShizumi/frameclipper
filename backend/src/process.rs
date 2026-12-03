@@ -41,6 +41,23 @@ pub struct CommandRecord {
 pub(crate) enum RunLimit<'a> {
     Deadline(Duration),
     Output(&'a AtomicBool),
+    BoundedOutput(&'a AtomicBool, Duration),
+}
+
+impl RunLimit<'_> {
+    fn deadline(&self) -> Option<Duration> {
+        match self {
+            Self::Deadline(timeout) | Self::BoundedOutput(_, timeout) => Some(*timeout),
+            Self::Output(_) => None,
+        }
+    }
+
+    fn output_reached(&self) -> bool {
+        match self {
+            Self::Output(flag) | Self::BoundedOutput(flag, _) => flag.load(Ordering::Acquire),
+            Self::Deadline(_) => false,
+        }
+    }
 }
 
 pub(crate) fn run<T: Send>(
@@ -100,7 +117,9 @@ pub(crate) fn run<T: Send>(
         let started = Instant::now();
         let status = loop {
             let stop = cancellation.check().err().or_else(|| {
-                matches!(limit, RunLimit::Deadline(timeout) if started.elapsed() >= timeout)
+                limit
+                    .deadline()
+                    .is_some_and(|timeout| started.elapsed() >= timeout)
                     .then(|| Failure::new("tool_timeout", "The tool exceeded its time limit."))
             });
             if let Some(error) = stop {
@@ -108,9 +127,7 @@ pub(crate) fn run<T: Send>(
                 record.exit_code = child.wait().ok().and_then(|status| status.code());
                 break Err(error);
             }
-            if output_failed.load(Ordering::Acquire)
-                || matches!(limit, RunLimit::Output(flag) if flag.load(Ordering::Acquire))
-            {
+            if output_failed.load(Ordering::Acquire) || limit.output_reached() {
                 let _ = child.kill();
                 record.exit_code = child.wait().ok().and_then(|status| status.code());
                 break Ok(());
@@ -149,9 +166,7 @@ pub(crate) fn run<T: Send>(
         })?;
         match status {
             Err(error) if error.code != "tool_failed" => Err(error),
-            Err(_) if matches!(limit, RunLimit::Output(flag) if flag.load(Ordering::Acquire)) => {
-                result
-            }
+            Err(_) if limit.output_reached() => result,
             Err(error) => result.and(Err(error)),
             Ok(()) => result,
         }

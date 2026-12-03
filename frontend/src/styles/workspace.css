@@ -36,6 +36,52 @@
   gap: 2px 8px;
 }
 
+.fc-time-timeline {
+  flex: none;
+  padding: 7px 14px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.fc-time-timeline__track {
+  position: relative;
+  min-height: 22px;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.fc-time-timeline__track::before {
+  position: absolute;
+  inset: 9px 0;
+  border-radius: 3px;
+  background: var(--border-strong);
+  content: "";
+}
+
+.fc-time-timeline__marker {
+  position: absolute;
+  top: 4px;
+  width: 4px;
+  height: 14px;
+  transform: translateX(-50%);
+  background: var(--aqua-700);
+}
+
+.fc-time-timeline__marker--drag {
+  outline: 1px solid var(--aqua-500);
+}
+
+.fc-time-timeline__labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.fc-time-timeline__full {
+  margin-top: 5px;
+}
+
 .fc-media-progress__filename {
   color: var(--ink-muted);
   overflow: hidden;
@@ -72,6 +118,13 @@
   padding: 7px 12px;
   background: var(--bg-amber-note);
   color: var(--amber-800);
+}
+
+.fc-index-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
 }
 
 .fc-export-status {

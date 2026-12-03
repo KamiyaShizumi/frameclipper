@@ -188,7 +188,7 @@ export function PreviewViewport({
           >
             <img
               src={previewImageUrl}
-              alt={t.timeline.frameLabel(preview.frame.number)}
+              alt={preview.frame.number === null ? t.indexOptions.confirmedTime : t.timeline.frameLabel(preview.frame.number)}
               draggable={false}
               className={originalImage ? "fc-stage__img-original" : "fc-stage__img-fit"}
               width={originalImage && preview.frame.width ? preview.frame.width : undefined}

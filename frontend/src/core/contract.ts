@@ -9,6 +9,8 @@ import type {
   Locale,
   MediaSource,
   Notice,
+  PreviewRequest,
+  PreviewResult,
   SourceRef,
   SourceStream,
   StillFormat,
@@ -93,11 +95,20 @@ export interface DesktopFrontendTransport extends FrontendTransport {
   getIndex(request: SourceStream & { first: number; limit: number }, options?: MediaOperationOptions): Promise<IndexPage>;
   cancelPreview?(request: CancelPreviewRequest): void;
   cancelIndex?(stream: SourceStream): Promise<void>;
+  startFullIndex?(stream: SourceStream): Promise<IndexPage>;
+  requestPreview(request: PreviewRequest, options?: MediaOperationOptions): Promise<PreviewResult>;
+  getIndexCache?(): Promise<IndexCacheUsage>;
+  clearIndexCache?(): Promise<IndexCacheUsage>;
   dispose?(): void;
 }
 
+export interface IndexCacheUsage {
+  used_bytes: number;
+  limit_bytes: number;
+}
+
 export interface MediaProgress {
-  phase: "probing" | "indexing" | "preview";
+  phase: "probing" | "indexing" | "preview" | "seeking";
   frames: number;
   percent: number | null;
 }

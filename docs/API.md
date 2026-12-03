@@ -42,7 +42,11 @@ Rust 库的 `Tools::native_raw_frame` 接收源快照、索引、目标帧号和
 
 桌面预览对大于 2 MiB 的文件采用分布式抽样摘要，读取总量为 2 MiB，响应以 `identity.hash_scope: "sampled"` 标记。缓存页仍复核文件标识、大小和修改时间，索引与预览还会复核抽样摘要。抽样指纹可能无法发现采样范围外且保持文件大小、修改时间与标识不变的修改。CLI 媒体命令继续使用全文件 SHA-256。
 
-探测通过 `rpc_progress` 报告阶段。桌面端使用 `getIndex` 的 `progressive: true` 启动独立的后台解码，响应返回已解码前缀、`indexing` 和可估算的 `progress_percent`。百分比依据解码时间戳和媒体时长。桌面能在扫描期间显示首帧并按帧号浏览已索引区域。时间定位和末帧定位仍需要完整索引。界面用于更新进度的请求通常只读一帧的元数据。取消扫描发送 `cancelIndex`，已索引前缀仍可用于按帧定位。切换源、切换流或关闭窗口会停止旧解码。
+探测和定位通过 `rpc_progress` 报告当前阶段。桌面 UI 在 `getIndex` 和 `requestPreview` 中传递 `use_index_mode: true`。持久设置 `index_mode` 取 `on_demand`（默认）或 `full`。按需模式的索引页带 `on_demand: true`，启用按时间浏览的界面。完整模式使用 `getIndex` 的 `progressive: true` 启动独立后台扫描，返回已验证前缀、`indexing` 和可估算的 `progress_percent`。取消扫描发送 `cancelIndex`，已验证前缀仍可用于已有帧号。切换源、切换流或关闭窗口会停止旧解码。`startFullIndex` 只为当前流启用完整索引。
+
+`requestPreview` 支持 `frame`、`time`、`relative`（上一条已确认预览的 `request_id` 和有符号帧偏移）及 `last`。时间定位解码目标附近的连续帧；全片帧号未经验证时返回 `frame.number: null`。末帧由解码器实际到达视频流尾部确认。局部范围不足时返回 `index_seek_unconfirmed`，界面可传 `wider: true` 发起有界重试。新预览取代旧请求，图像仍通过现有只读共享缓冲传输。
+
+`getIndexCache` 返回 `used_bytes` 和 `limit_bytes`，`clearIndexCache` 清除磁盘中的索引记录并返回更新后的占用。缓存按源指纹、视频流、解码版本和结构版本区分，上限为 128 MiB，满时淘汰最久未使用的记录。
 
 索引只解析所需的视频帧字段，Dolby Vision 等重复帧侧数据不进入索引。4K 桌面扫描可使用最多四个 FFmpeg 解码线程，保留顺序扫描的真实呈现序号。CLI 完整索引和桌面预览的帧身份验证沿用原有规则。
 

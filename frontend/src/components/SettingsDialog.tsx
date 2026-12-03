@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { FolderOpen, RotateCcw, Trash2 } from "lucide-react";
-import type { Locale, Settings, ShortcutActionId } from "../core/contract.ts";
+import type { IndexCacheUsage, IndexMode, Locale, Settings, ShortcutActionId } from "../core/contract.ts";
 import {
   DEFAULT_SHORTCUTS,
   PREVIEW_SHORTCUTS,
@@ -19,6 +19,8 @@ export interface SettingsDialogProps {
   open: boolean;
   settings: Settings;
   showFixtureSettings: boolean;
+  getIndexCache?: () => Promise<IndexCacheUsage>;
+  clearIndexCache?: () => Promise<IndexCacheUsage>;
   onClose: () => void;
   onSave: (patch: Partial<Omit<Settings, "revision">>) => Promise<void>;
   onBrowseDefaultDir: () => void;
@@ -28,31 +30,53 @@ export function SettingsDialog({
   open,
   settings,
   showFixtureSettings,
+  getIndexCache,
+  clearIndexCache,
   onClose,
   onSave,
   onBrowseDefaultDir,
 }: SettingsDialogProps) {
-  const { t } = useI18n();
+  const { t, locale: language } = useI18n();
   const [tab, setTab] = useState<"general" | "shortcuts" | "storage">("general");
   const [locale, setLocale] = useState<Locale>(settings.locale);
   const [precision, setPrecision] = useState<"ms" | "us">(settings.precision);
   const [validation, setValidation] = useState<"default" | "deep">(settings.validation);
+  const [indexMode, setIndexMode] = useState<IndexMode>(settings.index_mode ?? "on_demand");
   const [shortcuts, setShortcuts] = useState<Record<ShortcutActionId, string>>(() =>
     resolveShortcuts(settings.shortcuts),
   );
   const [recordingAction, setRecordingAction] = useState<ShortcutActionId | null>(null);
   const [cacheCleaned, setCacheCleaned] = useState(false);
+  const [cacheUsage, setCacheUsage] = useState<IndexCacheUsage | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [cacheError, setCacheError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
 
   useEffect(() => {
     if (open) {
       setLocale(settings.locale);
       setPrecision(settings.precision);
       setValidation(settings.validation);
+      setIndexMode(settings.index_mode ?? "on_demand");
       setShortcuts(resolveShortcuts(settings.shortcuts));
       setRecordingAction(null);
       setCacheCleaned(false);
+      setSaveError(false);
     }
   }, [open, settings]);
+
+  useEffect(() => {
+    if (!open || tab !== "storage" || !getIndexCache) return;
+    let active = true;
+    setCacheError(false);
+    void getIndexCache().then((usage) => {
+      if (active) setCacheUsage(usage);
+    }).catch(() => {
+      if (active) setCacheError(true);
+    });
+    return () => { active = false; };
+  }, [getIndexCache, open, tab]);
 
   useEffect(() => {
     if (!recordingAction) return;
@@ -73,14 +97,36 @@ export function SettingsDialog({
   const hasConflicts = Object.keys(conflicts).length > 0;
 
   const handleSave = async () => {
-    await onSave({
-      locale,
-      precision,
-      ...(showFixtureSettings ? { validation } : {}),
-      shortcuts,
-    });
-    onClose();
+    setSaving(true);
+    setSaveError(false);
+    try {
+      await onSave({
+        locale,
+        precision,
+        ...(showFixtureSettings ? { validation } : { index_mode: indexMode }),
+        shortcuts,
+      });
+      onClose();
+    } catch {
+      setSaveError(true);
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const clearCache = async () => {
+    if (!clearIndexCache) return;
+    setCacheBusy(true);
+    setCacheError(false);
+    try {
+      setCacheUsage(await clearIndexCache());
+    } catch {
+      setCacheError(true);
+    } finally {
+      setCacheBusy(false);
+    }
+  };
+  const mib = (bytes: number) => new Intl.NumberFormat(language, { maximumFractionDigits: 3 }).format(bytes / 1048576);
 
   return (
     <FcDialog
@@ -92,7 +138,7 @@ export function SettingsDialog({
       footer={
         <>
           <FcButton onClick={onClose}>{t.cancel}</FcButton>
-          <FcButton variant="aqua" disabled={hasConflicts} onClick={() => void handleSave()}>
+          <FcButton variant="aqua" disabled={hasConflicts || saving} onClick={() => void handleSave()}>
             {t.save}
           </FcButton>
         </>
@@ -104,7 +150,7 @@ export function SettingsDialog({
           options={[
             { value: "general", label: t.settingsDialog.tabGeneral },
             { value: "shortcuts", label: t.settingsDialog.tabShortcuts },
-            ...(showFixtureSettings ? [{ value: "storage" as const, label: t.settingsDialog.tabStorage }] : []),
+            ...(showFixtureSettings || getIndexCache ? [{ value: "storage" as const, label: t.settingsDialog.tabStorage }] : []),
           ]}
           onChange={setTab}
         />
@@ -136,6 +182,16 @@ export function SettingsDialog({
                 />
               </div>
             </div>
+
+            {!showFixtureSettings && <div className="fc-field">
+              <span className="fc-field__label">{t.indexOptions.mode}</span>
+              <FcSegmented ariaLabel={t.indexOptions.mode} value={indexMode} onChange={setIndexMode}
+                options={[
+                  { value: "on_demand", label: t.indexOptions.onDemand },
+                  { value: "full", label: t.indexOptions.full },
+                ]} />
+              <span className="fc-note-muted">{t.indexOptions.modeHelp}</span>
+            </div>}
 
             {showFixtureSettings && <>
             <div className="fc-field">
@@ -254,6 +310,20 @@ export function SettingsDialog({
             )}
           </div>
         )}
+        {!showFixtureSettings && tab === "storage" && (
+          <div className="fc-field">
+            <span className="fc-field__label">{t.indexOptions.cacheTitle}</span>
+            {cacheUsage && <span role="status">{t.indexOptions.cacheUsage(
+              mib(cacheUsage.used_bytes), mib(cacheUsage.limit_bytes),
+            )}</span>}
+            <div>
+              <FcButton icon={<Trash2 size={14} />} disabled={!cacheUsage?.used_bytes || cacheBusy}
+                onClick={() => void clearCache()}>{t.indexOptions.clearCache}</FcButton>
+            </div>
+            {cacheError && <span role="alert">{t.indexOptions.cacheError}</span>}
+          </div>
+        )}
+        {saveError && <span role="alert">{t.indexOptions.settingsError}</span>}
       </div>
     </FcDialog>
   );

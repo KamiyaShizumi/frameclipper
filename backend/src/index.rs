@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::{CONTRACT_VERSION, Failure, Result};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
 use std::sync::Arc;
 
-const MAX_INDEX_FRAMES: usize = 500_000;
+pub(crate) const MAX_INDEX_FRAMES: usize = 500_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeBase {
     pub numerator: u32,
     pub denominator: u32,
@@ -27,7 +27,7 @@ impl TimeBase {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimestampSource {
     PresentationTimestamp,
@@ -35,7 +35,7 @@ pub enum TimestampSource {
     Missing,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DurationSource {
     DecodedFrame,
@@ -44,16 +44,28 @@ pub enum DurationSource {
     Missing,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Frame {
     pub number: usize,
-    #[serde(serialize_with = "serialize_ticks")]
+    #[serde(
+        serialize_with = "serialize_ticks",
+        deserialize_with = "deserialize_ticks"
+    )]
     pub pts: Option<i64>,
-    #[serde(serialize_with = "serialize_ticks")]
+    #[serde(
+        serialize_with = "serialize_ticks",
+        deserialize_with = "deserialize_ticks"
+    )]
     pub dts: Option<i64>,
-    #[serde(serialize_with = "serialize_ticks")]
+    #[serde(
+        serialize_with = "serialize_ticks",
+        deserialize_with = "deserialize_ticks"
+    )]
     pub presentation_tick: Option<i64>,
-    #[serde(serialize_with = "serialize_ticks")]
+    #[serde(
+        serialize_with = "serialize_ticks",
+        deserialize_with = "deserialize_ticks"
+    )]
     pub duration_tick: Option<i64>,
     pub timestamp_source: TimestampSource,
     pub duration_source: DurationSource,
@@ -69,6 +81,19 @@ fn serialize_ticks<S: Serializer>(
     serializer: S,
 ) -> std::result::Result<S::Ok, S::Error> {
     ticks.map(|value| value.to_string()).serialize(serializer)
+}
+
+fn deserialize_ticks<'de, D: Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<i64>, D::Error> {
+    Option::<String>::deserialize(input)?
+        .map(|value| value.parse().map_err(serde::de::Error::custom))
+        .transpose()
+}
+
+pub(crate) fn time_nanos(input: &str) -> Result<i128> {
+    let time = DecimalTime::parse(input)?;
+    Ok(time.amount * (1_000_000_000 / time.scale))
 }
 
 impl Frame {
@@ -354,6 +379,7 @@ impl DecimalTime {
 pub(crate) fn scan_frames(
     output: &mut dyn Read,
     stream_index: u32,
+    frame_limit: usize,
     output_limit_reached: Option<&std::sync::atomic::AtomicBool>,
     mut report_frame: impl FnMut(Frame),
 ) -> Result<()> {
@@ -401,7 +427,7 @@ pub(crate) fn scan_frames(
         let Some(fields) = line.trim_end().strip_prefix("frame|") else {
             continue;
         };
-        if count >= MAX_INDEX_FRAMES {
+        if count >= frame_limit {
             if let Some(limit) = output_limit_reached {
                 limit.store(true, std::sync::atomic::Ordering::Release);
                 break;
@@ -513,7 +539,10 @@ mod tests {
             .map(|record| format!("frame|stream_index=7|{record}\n"))
             .collect::<String>();
         let mut frames = Vec::new();
-        scan_frames(&mut input.as_bytes(), 7, None, |frame| frames.push(frame)).unwrap();
+        scan_frames(&mut input.as_bytes(), 7, MAX_INDEX_FRAMES, None, |frame| {
+            frames.push(frame)
+        })
+        .unwrap();
         FrameIndex::new(
             "fixture".into(),
             "fixture".into(),

@@ -11,6 +11,7 @@ import {
   type ExportPlan,
   type ExportRequest,
   type IndexPage,
+  type IndexCacheUsage,
   type MediaOperationOptions,
   type MediaProgress,
   type MediaSource,
@@ -62,6 +63,9 @@ export type WebView2RpcMethod =
   | "listDirectory"
   | "getIndex"
   | "cancelIndex"
+  | "startFullIndex"
+  | "getIndexCache"
+  | "clearIndexCache"
   | "requestPreview"
   | "cancelPreview"
   | "cancelMediaOperation"
@@ -272,6 +276,7 @@ export function createWebView2Transport(
     }
     if (options?.signal?.aborted) return Promise.reject(new WebView2TransportError("cancelled"));
     const isScan = method === "openMedia" || method === "getIndex";
+    const isPreview = method === "requestPreview";
     const rpc_id = `rpc-${++rpcSeq}`;
     const envelope: WebView2RpcRequestEnvelope = {
       protocol_version: WEBVIEW2_PROTOCOL_VERSION,
@@ -291,6 +296,7 @@ export function createWebView2Transport(
       const stop = (code: "cancelled" | "rpc_timeout") => {
         finish();
         if (isScan) postOneWay("cancelMediaOperation", { target_rpc_id: rpc_id });
+        if (isPreview) postCancelPreview(payload as CancelPreviewRequest);
         reject(new WebView2TransportError(code, { method, rpc_id }));
       };
       const abort = () => stop("cancelled");
@@ -301,7 +307,7 @@ export function createWebView2Transport(
       resetTimeout();
       options?.signal?.addEventListener("abort", abort, { once: true });
       pendingRpcs.set(rpc_id, { resolve, reject, finish, progress: (event) => {
-        if (!isScan) return;
+        if (!isScan && !isPreview) return;
         resetTimeout();
         options?.onProgress?.(event);
       } });
@@ -448,12 +454,21 @@ export function createWebView2Transport(
       return postRpcRequest("listDirectory", { directory }, defaultRpcTimeoutMs) as Promise<DirectoryListing>;
     },
     getIndex(request: SourceStream & { first: number; limit: number }, options?: MediaOperationOptions): Promise<IndexPage> {
-      return postRpcRequest("getIndex", { ...request, progressive: true }, mediaScanIdleTimeoutMs, options) as Promise<IndexPage>;
+      return postRpcRequest("getIndex", { ...request, progressive: true, use_index_mode: true }, mediaScanIdleTimeoutMs, options) as Promise<IndexPage>;
     },
     async cancelIndex(stream: SourceStream): Promise<void> {
       await postRpcRequest("cancelIndex", stream, defaultRpcTimeoutMs);
     },
-    async requestPreview(request: PreviewRequest): Promise<PreviewResult> {
+    startFullIndex(stream: SourceStream): Promise<IndexPage> {
+      return postRpcRequest("startFullIndex", stream, defaultRpcTimeoutMs) as Promise<IndexPage>;
+    },
+    getIndexCache(): Promise<IndexCacheUsage> {
+      return postRpcRequest("getIndexCache", {}, defaultRpcTimeoutMs) as Promise<IndexCacheUsage>;
+    },
+    clearIndexCache(): Promise<IndexCacheUsage> {
+      return postRpcRequest("clearIndexCache", {}, defaultRpcTimeoutMs) as Promise<IndexCacheUsage>;
+    },
+    async requestPreview(request: PreviewRequest, options?: MediaOperationOptions): Promise<PreviewResult> {
       if (activePreview && activePreview.request_id !== request.request_id) {
         postCancelPreview(activePreview);
       }
@@ -462,7 +477,8 @@ export function createWebView2Transport(
         source: request.source,
         stream_index: request.stream_index,
       };
-      const result = (await postRpcRequest("requestPreview", request, mediaRpcTimeoutMs)) as PreviewResult;
+      const result = (await postRpcRequest("requestPreview", { ...request, use_index_mode: true },
+        Math.max(mediaRpcTimeoutMs, mediaScanIdleTimeoutMs), options)) as PreviewResult;
       if (cancelledPreviewIds.has(request.request_id)) {
         evictBufferedHandle(request.request_id);
         throw new WebView2TransportError("preview_cancelled", { request_id: request.request_id });

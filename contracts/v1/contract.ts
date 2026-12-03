@@ -8,6 +8,8 @@ export type TimeBase = { numerator: number; denominator: number };
 export type FrameAddress =
   | { kind: "frame"; number: number }
   | { kind: "time"; text: string };
+export type PreviewAddress = FrameAddress | { kind: "relative"; request_id: string; offset: number } | { kind: "last" };
+export type IndexMode = "on_demand" | "full";
 export type StreamKind = "video" | "audio" | "subtitle" | "attached_picture" | "attachment" | "data" | "unknown";
 
 export interface StreamDescriptor {
@@ -61,6 +63,7 @@ export interface IndexPage extends SourceStream {
   frame_count: number | null;
   limit_reached?: boolean;
   indexing?: boolean;
+  on_demand?: boolean;
   progress_percent?: number | null;
   origin_tick: IntegerString | null;
   time_base: TimeBase | null;
@@ -69,18 +72,25 @@ export interface IndexPage extends SourceStream {
 
 export interface PreviewRequest extends SourceStream {
   request_id: string;
-  target: FrameAddress;
+  target: PreviewAddress;
+  wider?: boolean;
   quality: "fit" | "original";
 }
 
 export interface PreviewResult extends SourceStream {
   request_id: string;
-  requested: FrameAddress;
-  frame: FrameEntry;
+  requested: PreviewAddress;
+  frame: PreviewFrame;
+  origin_tick?: IntegerString | null;
+  time_base?: TimeBase | null;
+  cache_hit?: boolean;
+  end_of_stream?: boolean;
   quality: "fit" | "original";
   accuracy: "confirmed" | "pending";
   image: { kind: "fixture_asset"; url: string } | { kind: "local_handle"; handle: string } | null;
 }
+
+export type PreviewFrame = Omit<FrameEntry, "number"> & { number: number | null };
 
 export type StreamSelection = { stream_index: number; action: "retain" | "exclude" | "separate" };
 export type StillFormat = "png" | "bmp" | "tiff" | "jxl" | "webp" | "ppm" | "pam" | "exr" | "raw";
@@ -159,6 +169,7 @@ export interface Settings {
   output_directory: string | null;
   precision: "ms" | "us";
   validation: "default" | "deep";
+  index_mode?: IndexMode;
   shortcuts: Record<string, string>;
 }
 

@@ -104,6 +104,10 @@ impl ProgressiveIndex {
     pub(crate) fn stop(&self) {
         self.cancellation.cancel();
     }
+
+    pub(crate) fn stop_requested(&self) -> bool {
+        self.cancellation.check().is_err()
+    }
 }
 
 impl Drop for ProgressiveIndex {

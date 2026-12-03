@@ -13,12 +13,30 @@ export const en: Dictionary = {
     probing: "Reading video information",
     indexing: "Indexing video frames",
     preview: "Preparing the first frame",
+    seeking: "Locating frame",
     noVideo: "This file has no video stream to preview.",
     frameLimit: (frames) => `Indexed the first ${frames.toLocaleString("en")} frames. Later frames cannot be selected yet.`,
     indexed: (frames) => `${frames.toLocaleString("en")} frames read`,
     percent: (value) => `About ${value}%`,
     exportPending: "You can preview and locate video frames. Still-image and video file export are in development.",
     hostMissing: "Start Frame Clipper from FrameClipper.exe.",
+  },
+  indexOptions: {
+    mode: "Indexing mode",
+    onDemand: "On demand",
+    full: "Full index",
+    modeHelp: "On-demand indexing reads frames near the selected time. Full indexing scans the active video stream in the background.",
+    pendingOrdinal: "Absolute frame number pending",
+    confirmedTime: "Preview frame with a verified timestamp",
+    timeline: "Seek by time",
+    seekFailed: "The target frame could not be verified in the scanned interval.",
+    expand: "Scan a wider interval",
+    buildFull: "Build a full index for this video",
+    cacheTitle: "Index cache",
+    cacheUsage: (used, limit) => `${used} MiB used, ${limit} MiB limit`,
+    clearCache: "Clear index cache",
+    cacheError: "The index cache could not be read or cleared.",
+    settingsError: "Settings could not be saved.",
   },
   settings: "Settings",
   about: "About",
@@ -379,6 +397,8 @@ export const en: Dictionary = {
   formatNotice(notice: Notice) {
     const d = notice.details ?? {};
     switch (notice.code) {
+      case "index_seek_unconfirmed":
+        return { title: "Seek incomplete", description: "The scanned interval did not confirm the target frame." };
       case "invalid_time":
         return { title: "Invalid time format", description: "Enter decimal seconds (e.g. 0.250) or HH:MM:SS.fraction." };
       case "invalid_target":

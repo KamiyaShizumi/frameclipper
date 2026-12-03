@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::index::scan_frames;
+use crate::index::{MAX_INDEX_FRAMES, scan_frames};
 use crate::preview::{MAX_INPUT_PIXELS, dimensions, read_png};
 use crate::process::{PROBE_TIMEOUT, RunLimit, capture, fingerprint, run};
 use crate::raw::MAX_RAW_PIXELS;
@@ -11,6 +11,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
@@ -30,6 +31,70 @@ const FRAME_FIELDS: &str = concat!(
 );
 const INDEX_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 type IndexProgress<'a> = &'a mut (dyn FnMut(usize, Option<u8>) + Send);
+
+pub(crate) struct ScanSlice {
+    pub start_us: Option<i64>,
+    pub end_us: Option<i64>,
+    pub limit: usize,
+    pub retain: usize,
+    pub timeout: Option<Duration>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PreviewPosition {
+    Ordinal,
+    Timestamp {
+        start_us: Option<i64>,
+        time_base: TimeBase,
+        pts: i64,
+    },
+}
+
+fn display_micros(micros: i64) -> String {
+    let magnitude = micros.unsigned_abs();
+    let sign = if micros < 0 { "-" } else { "" };
+    format!(
+        "{sign}{}.{:06}",
+        magnitude / 1_000_000,
+        magnitude % 1_000_000
+    )
+}
+
+fn index_args(
+    source: &MediaSource,
+    stream_index: u32,
+    threads: usize,
+    interval: Option<&str>,
+) -> Vec<OsString> {
+    let mut arguments = decoder_args(threads);
+    arguments.extend(args(&["-select_streams"]));
+    arguments.push(stream_index.to_string().into());
+    if let Some(interval) = interval {
+        arguments.extend(args(&["-read_intervals", interval]));
+    }
+    arguments.extend(args(&[
+        "-show_frames",
+        "-show_entries",
+        FRAME_FIELDS,
+        "-of",
+        "compact=p=1:nk=0:e=none",
+        "-i",
+    ]));
+    arguments.push(source.identity.path.as_os_str().to_owned());
+    arguments
+}
+
+fn index_threads(stream: &Stream, desktop: bool) -> usize {
+    if desktop
+        && stream.details["width"]
+            .as_u64()
+            .is_some_and(|width| width >= 3000)
+    {
+        std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).clamp(1, 4))
+    } else {
+        1
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -294,27 +359,7 @@ impl Tools {
         let stream = Self::video_stream(source, stream_index)?;
         let guard = guard_source_read(&source.identity.path);
         source.identity.recheck(cancellation)?;
-        let threads = if desktop
-            && stream.details["width"]
-                .as_u64()
-                .is_some_and(|width| width >= 3000)
-        {
-            std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).clamp(1, 4))
-        } else {
-            1
-        };
-        let mut arguments = decoder_args(threads);
-        arguments.extend(args(&["-select_streams"]));
-        arguments.push(stream_index.to_string().into());
-        arguments.extend(args(&[
-            "-show_frames",
-            "-show_entries",
-            FRAME_FIELDS,
-            "-of",
-            "compact=p=1:nk=0:e=none",
-            "-i",
-        ]));
-        arguments.push(source.identity.path.as_os_str().to_owned());
+        let arguments = index_args(source, stream_index, index_threads(stream, desktop), None);
         let mut commands = Vec::new();
         let capped = AtomicBool::new(false);
         let report_limit = desktop.then_some(&capped);
@@ -337,26 +382,111 @@ impl Tools {
                 |output| {
                     let mut origin = None;
                     let mut max_percent = None;
-                    scan_frames(output, stream_index, report_limit, |frame| {
-                        if origin.is_none() {
-                            origin = frame.presentation_tick;
-                        }
-                        let percent = (|| {
-                            let ticks = i128::from(frame.presentation_tick?) - i128::from(origin?);
-                            let base = stream.time_base?;
-                            let seconds = ticks as f64 * f64::from(base.numerator)
-                                / f64::from(base.denominator);
-                            Some((100.0 * seconds / stream_duration?).clamp(0.0, 99.0) as u8)
-                        })();
-                        max_percent = max_percent.max(percent);
-                        receive(frame, max_percent);
-                    })
+                    scan_frames(
+                        output,
+                        stream_index,
+                        MAX_INDEX_FRAMES,
+                        report_limit,
+                        |frame| {
+                            if origin.is_none() {
+                                origin = frame.presentation_tick;
+                            }
+                            let percent = (|| {
+                                let ticks =
+                                    i128::from(frame.presentation_tick?) - i128::from(origin?);
+                                let base = stream.time_base?;
+                                let seconds = ticks as f64 * f64::from(base.numerator)
+                                    / f64::from(base.denominator);
+                                Some((100.0 * seconds / stream_duration?).clamp(0.0, 99.0) as u8)
+                            })();
+                            max_percent = max_percent.max(percent);
+                            receive(frame, max_percent);
+                        },
+                    )
                 },
                 &mut commands,
             )?;
             check_diagnostics(&commands)?;
             source.identity.finish_read(guard, cancellation)?;
             Ok(!capped.load(Ordering::Acquire))
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub(crate) fn scan_slice(
+        &self,
+        source: &MediaSource,
+        stream_index: u32,
+        cancellation: &Cancellation,
+        slice: &ScanSlice,
+        mut progress: impl FnMut(usize) + Send,
+    ) -> Result<(Vec<Frame>, bool)> {
+        let stream = Self::video_stream(source, stream_index)?;
+        let guard = guard_source_read(&source.identity.path);
+        source.identity.recheck(cancellation)?;
+        let interval = if slice.start_us.is_none() && slice.end_us.is_none() {
+            None
+        } else {
+            Some(format!(
+                "{}%{}",
+                slice.start_us.map(display_micros).unwrap_or_default(),
+                slice.end_us.map(display_micros).unwrap_or_default()
+            ))
+        };
+        let arguments = index_args(
+            source,
+            stream_index,
+            index_threads(stream, true),
+            interval.as_deref(),
+        );
+        let capped = AtomicBool::new(false);
+        let limit = slice.timeout.map_or(RunLimit::Output(&capped), |timeout| {
+            RunLimit::BoundedOutput(&capped, timeout)
+        });
+        let mut commands = Vec::new();
+        let result = (|| {
+            let frames = run(
+                &self.ffprobe,
+                &self.temp,
+                &arguments,
+                cancellation,
+                limit,
+                |output| {
+                    let mut frames = VecDeque::new();
+                    let mut last = None::<Instant>;
+                    let mut input_format = None;
+                    let mut format_changed = false;
+                    scan_frames(output, stream_index, slice.limit, Some(&capped), |frame| {
+                        if last.is_none_or(|time| time.elapsed() >= Duration::from_millis(250)) {
+                            progress(frame.number);
+                            last = Some(Instant::now());
+                        }
+                        if slice.start_us.is_none() {
+                            let format = (frame.width, frame.height, frame.pixel_format.clone());
+                            format_changed |=
+                                input_format.get_or_insert_with(|| format.clone()) != &format;
+                        }
+                        if frames.len() == slice.retain {
+                            frames.pop_front();
+                        }
+                        frames.push_back(frame);
+                    })?;
+                    if format_changed && slice.retain < slice.limit {
+                        return Err(Failure::new(
+                            "frame_format_changed",
+                            "The decoded format changed before the requested frame.",
+                        ));
+                    }
+                    Ok(Vec::from(frames))
+                },
+                &mut commands,
+            )?;
+            check_diagnostics(&commands)?;
+            source.identity.finish_read(guard, cancellation)?;
+            Ok((
+                frames,
+                slice.end_us.is_none() && !capped.load(Ordering::Acquire),
+            ))
         })();
         result.map_err(|error: Failure| error.with_commands(commands))
     }
@@ -486,17 +616,70 @@ impl Tools {
         quality: PreviewQuality,
         cancellation: &Cancellation,
     ) -> Result<PreviewPng> {
+        self.preview_at_position(
+            source,
+            stream_index,
+            frame,
+            quality,
+            cancellation,
+            PreviewPosition::Ordinal,
+        )
+    }
+
+    pub(crate) fn preview_at_position(
+        &self,
+        source: &MediaSource,
+        stream_index: u32,
+        frame: &Frame,
+        quality: PreviewQuality,
+        cancellation: &Cancellation,
+        position: PreviewPosition,
+    ) -> Result<PreviewPng> {
         let number = frame.number;
         let (input, output) = dimensions(frame, quality)?;
         let guard = guard_source_read(&source.identity.path);
         source.identity.recheck(cancellation)?;
 
         let (width, height) = output;
-        let mut filter = format!("select=eq(n\\,{})", number - 1);
+        let threads = match position {
+            PreviewPosition::Ordinal => 1,
+            PreviewPosition::Timestamp { .. } => {
+                index_threads(Self::video_stream(source, stream_index)?, true)
+            }
+        };
+        let mut arguments = frame_input_args(source, stream_index, Some(MAX_INPUT_PIXELS), threads);
+        let mut filter = match position {
+            PreviewPosition::Ordinal => format!("select=eq(n\\,{})", number - 1),
+            PreviewPosition::Timestamp {
+                start_us,
+                time_base,
+                pts,
+            } => {
+                if pts.unsigned_abs() > (1 << 53) {
+                    return Err(Failure::new(
+                        "index_seek_unconfirmed",
+                        "The timestamp cannot be represented by the preview filter.",
+                    ));
+                }
+                let input = arguments
+                    .iter()
+                    .position(|argument| argument == "-i")
+                    .unwrap();
+                let mut seek = args(&["-copyts"]);
+                if let Some(start) = start_us {
+                    seek.extend(args(&["-seek_timestamp", "1", "-noaccurate_seek", "-ss"]));
+                    seek.push(display_micros(start).into());
+                }
+                arguments.splice(input..input, seek);
+                format!(
+                    "settb={}/{},select=eq(pts\\,{pts})",
+                    time_base.numerator, time_base.denominator
+                )
+            }
+        };
         if input != output {
             filter.push_str(&format!(",scale={width}:{height}"));
         }
-        let mut arguments = frame_input_args(source, stream_index, Some(MAX_INPUT_PIXELS));
         arguments.extend(args(&["-vf"]));
         arguments.push(filter.into());
         arguments.extend(args(&[
@@ -574,7 +757,7 @@ fn native_frame_args(
     pixel_format: &str,
     max_pixels: Option<u64>,
 ) -> Vec<OsString> {
-    let mut arguments = frame_input_args(source, stream_index, max_pixels);
+    let mut arguments = frame_input_args(source, stream_index, max_pixels, 1);
     arguments.extend(args(&["-vf"]));
     arguments.push(format!("select=eq(n\\,{})", number - 1).into());
     arguments.extend(args(&[
@@ -597,8 +780,9 @@ fn frame_input_args(
     source: &MediaSource,
     stream_index: u32,
     max_pixels: Option<u64>,
+    threads: usize,
 ) -> Vec<OsString> {
-    let mut arguments = input_args();
+    let mut arguments = decoder_args(threads);
     arguments.extend(args(&[
         "-nostdin",
         "-xerror",

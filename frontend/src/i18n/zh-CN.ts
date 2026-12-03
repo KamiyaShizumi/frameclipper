@@ -20,12 +20,30 @@ export interface Dictionary {
     probing: string;
     indexing: string;
     preview: string;
+    seeking: string;
     noVideo: string;
     frameLimit: (frames: number) => string;
     indexed: (frames: number) => string;
     percent: (value: number) => string;
     exportPending: string;
     hostMissing: string;
+  };
+  indexOptions: {
+    mode: string;
+    onDemand: string;
+    full: string;
+    modeHelp: string;
+    pendingOrdinal: string;
+    confirmedTime: string;
+    timeline: string;
+    seekFailed: string;
+    expand: string;
+    buildFull: string;
+    cacheTitle: string;
+    cacheUsage: (used: string, limit: string) => string;
+    clearCache: string;
+    cacheError: string;
+    settingsError: string;
   };
   settings: string;
   about: string;
@@ -331,12 +349,30 @@ export const zhCN: Dictionary = {
     probing: "正在读取视频信息",
     indexing: "正在建立帧索引",
     preview: "正在准备首帧预览",
+    seeking: "正在定位",
     noVideo: "该文件没有可预览的视频流。",
     frameLimit: (frames) => `已索引前 ${frames.toLocaleString("zh-CN")} 帧。其余帧暂不可定位。`,
     indexed: (frames) => `已读取 ${frames.toLocaleString("zh-CN")} 帧`,
     percent: (value) => `约 ${value}%`,
     exportPending: "此版本可预览和定位视频帧。静帧和视频文件导出仍在开发。",
     hostMissing: "请通过 FrameClipper.exe 启动。",
+  },
+  indexOptions: {
+    mode: "索引方式",
+    onDemand: "按需索引",
+    full: "完整索引",
+    modeHelp: "按需索引在定位时读取附近的帧。完整索引在后台扫描当前视频流。",
+    pendingOrdinal: "全片帧号待确定",
+    confirmedTime: "时间已核验的预览帧",
+    timeline: "按时间定位",
+    seekFailed: "在已扫描范围内无法确认目标帧。",
+    expand: "继续扩大扫描",
+    buildFull: "为当前视频建立完整索引",
+    cacheTitle: "索引缓存",
+    cacheUsage: (used, limit) => `已用 ${used} MiB，上限 ${limit} MiB`,
+    clearCache: "清理索引缓存",
+    cacheError: "无法读取或清理索引缓存。",
+    settingsError: "无法保存设置。",
   },
   settings: "设置",
   about: "关于",
@@ -697,6 +733,8 @@ export const zhCN: Dictionary = {
   formatNotice(notice: Notice): LocalizedNotice {
     const d = notice.details ?? {};
     switch (notice.code) {
+      case "index_seek_unconfirmed":
+        return { title: "定位未完成", description: "在已扫描范围内无法确认目标帧。" };
       case "invalid_time":
         return { title: "时间格式无效", description: "请输入十进制秒数（如 0.250）或 HH:MM:SS.fraction。" };
       case "invalid_target":

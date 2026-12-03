@@ -215,7 +215,7 @@ def verify_build(package, record_dir):
         if (result.returncode or evidence.get("compact") != (window == "compact")
                 or not all(evidence[key] for key in ("ok", "locale_saved", "source_unchanged", "runtime_under_package"))):
             raise RuntimeError(f"Desktop verification failed. See {record_dir / 'verification.json'}")
-    for name in ("temp", "runtime", "data"):
+    for name in ("temp", "runtime", "data", "cache"):
         clean_generated(package, name)
 
 

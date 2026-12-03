@@ -9,14 +9,14 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import { STEP_GEARS, type FrameEntry, type IndexPage, type StepGear } from "../core/contract.ts";
+import { STEP_GEARS, type PreviewFrame, type IndexPage, type StepGear } from "../core/contract.ts";
 import { formatRelativeTime } from "../core/time.ts";
 import { useI18n } from "../i18n/index.tsx";
 import { FcBadge, FcButton, FcSegmented } from "./ui/index.ts";
 
 export interface TransportDeckProps {
   index: IndexPage | null;
-  currentFrame: FrameEntry | null;
+  currentFrame: PreviewFrame | null;
   showExportMarkers: boolean;
   stepGear: StepGear;
   onSelectGear: (gear: StepGear) => void;
@@ -72,7 +72,7 @@ export function TransportDeck({
       ? "--"
       : index.status === "complete" && index.frame_count !== null
         ? String(index.frame_count)
-        : `${t.transport.unknownTotal} (${t.transport.indexedThrough} ${index.indexed_through})`;
+        : index.on_demand ? t.transport.unknownTotal : `${t.transport.unknownTotal} (${t.transport.indexedThrough} ${index.indexed_through})`;
 
   return (
     <div className="fc-deck">
@@ -92,7 +92,7 @@ export function TransportDeck({
           />
           <span className="fc-mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
             {t.transport.frameCounter}:{" "}
-            <strong>{currentFrame ? `#${currentFrame.number}` : "--"}</strong> / {totalLabel}
+            <strong>{currentFrame ? currentFrame.number === null ? t.indexOptions.pendingOrdinal : `#${currentFrame.number}` : "--"}</strong> / {totalLabel}
           </span>
           {currentFrame?.pts && index?.time_base && (
             <span className="fc-mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
@@ -103,7 +103,7 @@ export function TransportDeck({
 
         {index && (
           <FcBadge tone={index.status === "complete" ? "jade" : "amber"}>
-            {index.status === "complete" ? t.transport.indexCompleteBadge : t.transport.indexPartialBadge}
+            {index.on_demand ? t.indexOptions.onDemand : index.status === "complete" ? t.transport.indexCompleteBadge : t.transport.indexPartialBadge}
           </FcBadge>
         )}
       </div>
