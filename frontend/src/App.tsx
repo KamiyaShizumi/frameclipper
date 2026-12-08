@@ -148,7 +148,7 @@ export function App({
     ...(transport.mode === "live" ? { batchTargets: "", clipStart: "1", clipEnd: "" } : {}),
   }));
   const [plan, setPlan] = useState<ExportPlan | null>(null);
-  const [planStale, setPlanStale] = useState(false);
+  const [planStale, setPlanStale] = useState<"changed" | "used" | null>(null);
   const [acceptedConfirmations, setAcceptedConfirmations] = useState<Record<string, boolean>>({});
   const [preflightError, setPreflightError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -489,7 +489,7 @@ export function App({
       setMedia(opened);
       setPreviewAudioStream(firstAudio ? String(firstAudio.index) : "");
       setTimelineZoom(loadTimelineView(opened).zoom);
-      if (plan) setPlanStale(true);
+      if (plan) setPlanStale("changed");
       if (firstVideo) {
         setActiveStreamIndex(firstVideo.index);
         await loadStreamIndexAndFirstFrame(opened, firstVideo.index, previewQuality, options);
@@ -505,7 +505,7 @@ export function App({
       if (!media) return;
       await runMediaOperation(media.identity.path, "indexing", async (options) => {
         setActiveStreamIndex(streamIndex);
-        setPlanStale(true);
+        setPlanStale("changed");
         await loadStreamIndexAndFirstFrame(media, streamIndex, previewQuality, options);
       });
     },
@@ -729,7 +729,7 @@ export function App({
       const nextPlan = await transport.planExport(request, { signal: operation.signal });
       if (operation.signal.aborted || mediaGeneration.current !== generation) return;
       setPlan(nextPlan);
-      setPlanStale(false);
+      setPlanStale(null);
       setAcceptedConfirmations({});
     } catch (err) {
       if (!operation.signal.aborted && mediaGeneration.current === generation) {
@@ -767,7 +767,7 @@ export function App({
         return merged;
       });
       showToast(t.toasts.taskStarted(snapshot.task_id));
-      if (transport.mode === "live") setPlanStale(true);
+      if (transport.mode === "live") setPlanStale("used");
     } catch (err) {
       setExportError(formatErrorNotice(err));
     }
@@ -778,7 +778,7 @@ export function App({
       try {
         const nextPlan = await transport.retryTask(taskId);
         setPlan(nextPlan);
-        setPlanStale(false);
+        setPlanStale(null);
         setAcceptedConfirmations({});
         setExportError(null);
       } catch (err) {
@@ -844,7 +844,7 @@ export function App({
               addressKind: "frame",
               clipStart: String(currentFrameNumber),
             }));
-            if (plan) setPlanStale(true);
+            if (plan) setPlanStale("changed");
             showToast(t.toasts.markedIn(currentFrameNumber));
           }
           break;
@@ -857,7 +857,7 @@ export function App({
               addressKind: "frame",
               clipEnd: String(currentFrameNumber),
             }));
-            if (plan) setPlanStale(true);
+            if (plan) setPlanStale("changed");
             showToast(t.toasts.markedOut(currentFrameNumber));
           }
           break;
@@ -1095,7 +1095,7 @@ export function App({
                   addressKind: "frame",
                   clipStart: String(currentFrameNumber),
                 }));
-                if (plan) setPlanStale(true);
+                if (plan) setPlanStale("changed");
                 showToast(t.toasts.markedIn(currentFrameNumber));
               }}
               onMarkOut={() => {
@@ -1107,7 +1107,7 @@ export function App({
                   addressKind: "frame",
                   clipEnd: String(currentFrameNumber),
                 }));
-                if (plan) setPlanStale(true);
+                if (plan) setPlanStale("changed");
                 showToast(t.toasts.markedOut(currentFrameNumber));
               }}
               onOpenJumpDialog={() => setJumpOpen(true)}
@@ -1200,28 +1200,28 @@ export function App({
                   onChangeForm={(patch) => {
                     preflightOperation.current?.abort();
                     setForm((prev) => ({ ...prev, ...patch }));
-                    if (plan) setPlanStale(true);
+                    if (plan) setPlanStale("changed");
                   }}
                   onFillCurrentSingle={() => {
                     if (currentFrameNumber !== null) {
                       setForm((prev) => ({ ...prev, addressKind: "frame", singleTarget: String(currentFrameNumber) }));
-                      if (plan) setPlanStale(true);
+                      if (plan) setPlanStale("changed");
                     } else if (timelinePosition !== null) {
                       setForm((prev) => ({ ...prev, addressKind: "time", singleTarget: timelinePosition.toFixed(9) }));
-                      if (plan) setPlanStale(true);
+                      if (plan) setPlanStale("changed");
                     }
                   }}
                   onFillCurrentClipStart={() => {
                     if (currentFrameNumber !== null) {
                       setForm((prev) => ({ ...prev, addressKind: "frame", clipStart: String(currentFrameNumber) }));
-                      if (plan) setPlanStale(true);
+                      if (plan) setPlanStale("changed");
                       showToast(t.toasts.markedIn(currentFrameNumber));
                     }
                   }}
                   onFillCurrentClipEnd={() => {
                     if (currentFrameNumber !== null) {
                       setForm((prev) => ({ ...prev, addressKind: "frame", clipEnd: String(currentFrameNumber) }));
-                      if (plan) setPlanStale(true);
+                      if (plan) setPlanStale("changed");
                       showToast(t.toasts.markedOut(currentFrameNumber));
                     }
                   }}
@@ -1234,7 +1234,7 @@ export function App({
                   }
                   onRunPreflight={() => void handleRunPreflight()}
                   preflightError={preflightError}
-                  planStale={planStale}
+                  planStale={planStale === "changed"}
                 />
 
                 <ExportPlanCard
@@ -1334,7 +1334,7 @@ export function App({
               void patchSettingsSafe({ output_directory: selectedPath }).then(() => showToast(t.toasts.settingsSaved));
             } else {
               setForm((prev) => ({ ...prev, outputDirOverride: selectedPath }));
-              if (plan) setPlanStale(true);
+              if (plan) setPlanStale("changed");
             }
           }}
         />

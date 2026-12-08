@@ -10,7 +10,7 @@ export interface ExportPlanCardProps {
   plan: ExportPlan | null;
   index: IndexPage | null;
   precision: "ms" | "us";
-  stale: boolean;
+  stale: "changed" | "used" | null;
   acceptedConfirmations: Record<string, boolean>;
   onToggleConfirmation: (confirmationId: string, checked: boolean) => void;
   onStartExport: () => void;
@@ -39,7 +39,9 @@ export function ExportPlanCard({
   }
 
   const statusBadge =
-    plan.status === "ready" ? (
+    stale === "used" ? (
+      <FcBadge tone="slate">{t.planCard.statusUsed}</FcBadge>
+    ) : plan.status === "ready" ? (
       <FcBadge tone="jade">{t.planCard.statusReady}</FcBadge>
     ) : plan.status === "needs_confirmation" ? (
       <FcBadge tone="amber">{t.planCard.statusNeedsConfirmation}</FcBadge>
@@ -55,13 +57,11 @@ export function ExportPlanCard({
   const remainingConfirmations = plan.confirmations.filter((c) => !acceptedConfirmations[c.confirmation_id]).length;
   const canStart = !stale && plan.status !== "blocked" && remainingConfirmations === 0;
 
-  const disabledReason = stale
-    ? t.planCard.staleReason
-    : plan.status === "blocked"
-      ? t.planCard.blockedReason
-      : remainingConfirmations > 0
-        ? t.planCard.confirmRemaining(remainingConfirmations)
-        : null;
+  let disabledReason: string | null = null;
+  if (stale === "used") disabledReason = t.planCard.usedReason;
+  else if (stale === "changed") disabledReason = t.planCard.staleReason;
+  else if (plan.status === "blocked") disabledReason = t.planCard.blockedReason;
+  else if (remainingConfirmations > 0) disabledReason = t.planCard.confirmRemaining(remainingConfirmations);
 
   const reqTimes = plan.requested_range
     ? formatTickRange(plan.requested_range, index?.origin_tick ?? null, index?.time_base ?? null, precision)
@@ -104,7 +104,7 @@ export function ExportPlanCard({
               </div>
               {reqTimes?.start && reqTimes?.end && (
                 <div className="fc-mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                  {reqTimes.start} → {reqTimes.end}
+                  {reqTimes.start} → {reqTimes.end} {t.planCard.exclusiveEnd}
                 </div>
               )}
             </div>
@@ -118,7 +118,7 @@ export function ExportPlanCard({
               </div>
               {actTimes?.start && actTimes?.end && (
                 <div className="fc-mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-                  {actTimes.start} → {actTimes.end}
+                  {actTimes.start} → {actTimes.end} {t.planCard.exclusiveEnd}
                 </div>
               )}
               {plan.range_evidence && (

@@ -217,10 +217,12 @@ export interface Dictionary {
     title: string;
     empty: string;
     statusReady: string;
+    statusUsed: string;
     statusNeedsConfirmation: string;
     statusBlocked: string;
     requestedRange: string;
     actualRange: string;
+    exclusiveEnd: string;
     rangeEvidenceEstimated: string;
     rangeEvidenceVerified: string;
     framesCount: string;
@@ -236,6 +238,7 @@ export interface Dictionary {
     startExport: string;
     confirmRemaining: (count: number) => string;
     staleReason: string;
+    usedReason: string;
     blockedReason: string;
   };
   streamActions: Record<StreamAction, string>;
@@ -575,10 +578,12 @@ export const zhCN: Dictionary = {
     title: "导出计划与预检结果",
     empty: "调整参数后，点击“执行导出预检”查看导出方案。",
     statusReady: "预检通过",
+    statusUsed: "已使用",
     statusNeedsConfirmation: "需确认差异",
     statusBlocked: "无法导出",
     requestedRange: "请求范围",
     actualRange: "实际可行范围",
+    exclusiveEnd: "（不含结束时刻）",
     rangeEvidenceEstimated: "估计边界（执行时验证）",
     rangeEvidenceVerified: "已验证边界",
     framesCount: "帧",
@@ -594,6 +599,7 @@ export const zhCN: Dictionary = {
     startExport: "开始导出",
     confirmRemaining: (count) => `还有 ${count} 项待确认`,
     staleReason: "参数已修改，请重新预检",
+    usedReason: "如需再导出，请重新预检。",
     blockedReason: "请先调整上方不兼容设置",
   },
   streamActions: {
