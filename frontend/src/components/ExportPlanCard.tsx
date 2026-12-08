@@ -162,6 +162,12 @@ export function ExportPlanCard({
               </FcBadge>
             ))}
           </div>
+          {plan.audio_copy && (
+            <p className="fc-live-hint">
+              {t.planCard.aacCopy(plan.audio_copy.stream_index, plan.audio_copy.packet_count,
+                plan.audio_copy.sample_rate, plan.audio_copy.channels)}
+            </p>
+          )}
         </div>
       )}
 

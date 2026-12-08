@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::aac_clip::{AacClip, AudioCopy, VideoClock};
 use crate::export_files::Stage;
 use crate::media::{args, decoder_args, display_micros};
 use crate::source::guard_source_read;
@@ -52,6 +53,7 @@ pub(crate) struct Clip {
     selection: Selection,
     packets: Vec<Packet>,
     stream_details: Value,
+    audio: Option<AacClip>,
 }
 
 fn unsafe_boundary() -> Failure {
@@ -177,6 +179,7 @@ impl Clip {
         tools: &Tools,
         source: &MediaSource,
         stream: u32,
+        audio: Option<u32>,
         selection: Selection,
         cancel: &Cancellation,
     ) -> Result<Self> {
@@ -235,11 +238,34 @@ impl Clip {
                 check_idr(&mut file, packet, length)?;
             }
             let stream_details = only_stream(sample.streams)?;
+            let audio = audio
+                .map(|index| {
+                    let track = source
+                        .streams
+                        .iter()
+                        .find(|track| track.index == index)
+                        .ok_or_else(crate::aac_clip::unsupported_codec)?;
+                    AacClip::prepare(
+                        tools,
+                        source_path,
+                        index,
+                        &track.details,
+                        VideoClock {
+                            start: selection.ticks[0],
+                            end: selection.end,
+                            scale: selection.timescale,
+                        },
+                        cancel,
+                        &mut commands,
+                    )
+                })
+                .transpose()?;
             source.identity.finish_read(guard, cancel)?;
             Ok(Self {
                 selection,
                 packets: sample.packets,
                 stream_details,
+                audio,
             })
         })();
         result.map_err(|error: Failure| error.with_commands(commands))
@@ -247,6 +273,14 @@ impl Clip {
 
     pub(crate) fn range(&self) -> &Range {
         &self.selection.range
+    }
+
+    pub(crate) fn audio_stream(&self) -> Option<u32> {
+        self.audio.as_ref().map(AacClip::index)
+    }
+
+    pub(crate) fn audio_copy(&self) -> Option<&AudioCopy> {
+        self.audio.as_ref().map(AacClip::info)
     }
 
     pub(crate) fn stage(
@@ -269,13 +303,26 @@ impl Clip {
             add_seek(&mut arguments, selected, false);
             arguments.extend(args(&["-i"]));
             arguments.push(source.identity.path.as_os_str().to_owned());
+            arguments.extend(args(&["-map", &format!("0:{stream}")]));
+            if let Some(audio) = &self.audio {
+                let ticks = i128::from(selected.end - selected.ticks[0]);
+                let scale = i128::from(selected.timescale);
+                let micros = i64::try_from((ticks * 1_000_000 + scale / 2) / scale)
+                    .map_err(|_| verification_failed())?;
+                arguments.extend(args(&[
+                    "-map",
+                    &format!("0:{}", audio.index()),
+                    "-t",
+                    &display_micros(micros),
+                    "-movie_timescale",
+                    &audio.rate().to_string(),
+                ]));
+            } else {
+                arguments.extend(args(&["-frames:v", &count]));
+            }
             arguments.extend(args(&[
-                "-map",
-                &format!("0:{stream}"),
                 "-c",
                 "copy",
-                "-frames:v",
-                &count,
                 "-tag:v",
                 self.stream_details["codec_tag_string"]
                     .as_str()
@@ -302,7 +349,7 @@ impl Clip {
             let output = probe(
                 tools,
                 &path,
-                None,
+                self.audio.as_ref().map(|_| 0),
                 None,
                 selected.range.count,
                 cancel,
@@ -351,10 +398,46 @@ impl Clip {
             {
                 return Err(verification_failed());
             }
+            if let Some(audio) = &self.audio {
+                verify_audio_inventory(tools, &path, cancel, &mut commands)?;
+                audio.verify(tools, &source.identity.path, &path, cancel, &mut commands)?;
+            }
             Ok(path)
         })();
         result.map_err(|error: Failure| error.with_commands(commands))
     }
+}
+
+fn verify_audio_inventory(
+    tools: &Tools,
+    path: &Path,
+    cancel: &Cancellation,
+    commands: &mut Vec<CommandRecord>,
+) -> Result<()> {
+    let mut arguments = decoder_args(1);
+    arguments.extend(args(&[
+        "-show_streams",
+        "-show_entries",
+        "stream=index,codec_type,codec_name",
+        "-of",
+        "json",
+        "-i",
+    ]));
+    arguments.push(path.as_os_str().to_owned());
+    let text = tools.clip_command(true, &arguments, cancel, commands)?;
+    let report: Value = serde_json::from_str(&text).map_err(|_| verification_failed())?;
+    let streams = report["streams"]
+        .as_array()
+        .ok_or_else(verification_failed)?;
+    if streams.len() != 2
+        || streams[0]["index"] != 0
+        || streams[0]["codec_name"] != "hevc"
+        || streams[1]["index"] != 1
+        || streams[1]["codec_name"] != "aac"
+    {
+        return Err(verification_failed());
+    }
+    Ok(())
 }
 
 fn only_stream(mut streams: Vec<Value>) -> Result<Value> {

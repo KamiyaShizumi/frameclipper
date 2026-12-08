@@ -206,7 +206,7 @@ export const en: Dictionary = {
     encoderAuto: "Auto (Match Source)",
     streamSelection: "Stream Selection",
     referenceStreamLocked: "Active reference",
-    clipScope: "Dolby Vision Profile 8.1 video only. Start on an IDR frame and end just before the next IDR or on the final frame.",
+    clipScope: "Start on an IDR frame and end just before the next IDR or on the final frame. Retain one 48 kHz AAC-LC track if both boundaries align.",
     streamRetain: "Retain",
     streamExclude: "Exclude",
     streamSeparate: "Export Separately",
@@ -248,6 +248,8 @@ export const en: Dictionary = {
     remuxNoReencode: "Remux / Stream copy only — no re-encoding",
     willReencodeBanner: "Will re-encode",
     streamPlan: "Per-Stream Plan",
+    aacCopy: (index: number, packets: number, rate: number, channels: number) =>
+      `Track #${index} uses ${packets} complete AAC packets at ${rate / 1000} kHz (${channels === 1 ? "mono" : "stereo"}).`,
     warnings: "Notes & Limits",
     confirmationsTitle: "Review changes",
     confirmationsHint: "Confirm the changes below before exporting:",
@@ -289,6 +291,7 @@ export const en: Dictionary = {
     validationSimulated: "Simulated",
     clipResult: (first: number, last: number, count: number) =>
       `Frames #${first}–#${last} (${count}) verified without re-encoding`,
+    aacVerified: (count: number) => `${count} AAC packets and decoded audio verified`,
     copyLog: "Copy Diagnostic Log",
   },
   taskPhases: {
@@ -548,7 +551,19 @@ export const en: Dictionary = {
       case "clip_mode_unsupported":
         return { title: "This clip mode is unavailable", description: "Use stream copy to MP4 with the original video encoding." };
       case "clip_video_only":
-        return { title: "This clip supports one video track", description: "Choose Exclude for each other track, then run preflight again." };
+        return { title: "Choose the clip tracks", description: "Keep the reference video and up to one AAC track. Exclude all other tracks." };
+      case "clip_audio_single_track":
+        return { title: "Only one AAC track can be retained", description: "Choose one audio track and exclude the others." };
+      case "clip_audio_codec_unsupported":
+        return { title: "This audio track cannot be copied", description: "Select a 48 kHz mono or stereo AAC-LC track, or choose Exclude." };
+      case "clip_audio_boundary_unsafe":
+        return { title: "The AAC packet boundaries do not align", description: "Choose a range that starts and ends on complete audio packets, or exclude the AAC track." };
+      case "clip_audio_edit_unsupported":
+        return { title: "The AAC timing edits cannot be preserved", description: "Choose a range clear of priming or end padding, or exclude this audio track." };
+      case "clip_audio_history_mismatch":
+        return { title: "The cut changes the decoded audio", description: "The AAC decoder needs earlier samples at this cut. Choose another range or exclude the audio track." };
+      case "clip_audio_verification_failed":
+        return { title: "AAC verification failed", description: "The staged audio does not match the source packets, timing, or decoded samples. Check the task log." };
       case "clip_full_index_required":
         return { title: "Build the full index first", description: "The index provides the actual frames at both clip boundaries." };
       case "clip_boundary_unsafe":
@@ -556,7 +571,7 @@ export const en: Dictionary = {
       case "clip_range_limit":
         return { title: "The range is too long", description: "Choose up to 60 seconds and 2,048 frames." };
       case "clip_excluded_tracks":
-        return { title: "Export only the selected video track", description: "The tracks marked Exclude will be left out of the MP4." };
+        return { title: "Omit the excluded tracks", description: "The MP4 will contain the tracks marked for copy." };
       case "clip_excluded_chapters":
         return { title: "Omit source chapters", description: "The exported MP4 will not contain chapters." };
       case "clip_verification_failed":

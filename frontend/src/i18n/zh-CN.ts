@@ -229,6 +229,7 @@ export interface Dictionary {
     remuxNoReencode: string;
     willReencodeBanner: string;
     streamPlan: string;
+    aacCopy: (index: number, packets: number, rate: number, channels: number) => string;
     warnings: string;
     confirmationsTitle: string;
     confirmationsHint: string;
@@ -259,6 +260,7 @@ export interface Dictionary {
     validationLabel: string;
     validationSimulated: string;
     clipResult: (first: number, last: number, count: number) => string;
+    aacVerified: (count: number) => string;
     copyLog: string;
   };
   taskPhases: Record<TaskPhase, string>;
@@ -548,7 +550,7 @@ export const zhCN: Dictionary = {
     encoderAuto: "自动（匹配源编码）",
     streamSelection: "流选择与策略",
     referenceStreamLocked: "当前参考流",
-    clipScope: "支持 Dolby Vision Profile 8.1 视频单轨。请从 IDR 帧开始，在下一个 IDR 的前一帧或视频末帧结束。",
+    clipScope: "请从 IDR 帧开始，在下一个 IDR 的前一帧或视频末帧结束。首尾均对齐时可保留一条 48 kHz AAC-LC 音轨。",
     streamRetain: "保留",
     streamExclude: "排除",
     streamSeparate: "独立导出",
@@ -590,6 +592,8 @@ export const zhCN: Dictionary = {
     remuxNoReencode: "仅重新封装 / 不重编码",
     willReencodeBanner: "将重编码",
     streamPlan: "逐流处理计划",
+    aacCopy: (index, packets, rate, channels) =>
+      `轨道 #${index} 将原码复制 ${packets} 个完整的 ${rate / 1000} kHz AAC 包（${channels === 1 ? "单声道" : "立体声"}）。`,
     warnings: "提示与限制",
     confirmationsTitle: "需要确认",
     confirmationsHint: "确认以下变化后即可开始导出：",
@@ -630,6 +634,7 @@ export const zhCN: Dictionary = {
     validationLabel: "验证状态",
     validationSimulated: "模拟验证",
     clipResult: (first, last, count) => `已验证第 ${first}–${last} 帧，共 ${count} 帧，保留源编码`,
+    aacVerified: (count) => `已核对 ${count} 个 AAC 包和解码音频`,
     copyLog: "复制诊断日志",
   },
   taskPhases: {
@@ -889,7 +894,19 @@ export const zhCN: Dictionary = {
       case "clip_mode_unsupported":
         return { title: "此截片模式暂不可用", description: "请将视频原码复制到 MP4。" };
       case "clip_video_only":
-        return { title: "此片段只支持一条视频轨", description: "请为其余轨道选择「排除」后重新预检。" };
+        return { title: "请选择截片轨道", description: "可保留参考视频和最多一条 AAC 音轨，其他轨道请选择「排除」。" };
+      case "clip_audio_single_track":
+        return { title: "最多可保留一条 AAC 音轨", description: "请选择一条音轨，并排除其他音轨。" };
+      case "clip_audio_codec_unsupported":
+        return { title: "此音轨无法原码复制", description: "请选择 48 kHz 单声道或立体声 AAC-LC 音轨，或排除此轨。" };
+      case "clip_audio_boundary_unsafe":
+        return { title: "截取范围与 AAC 包边界未对齐", description: "请选择首尾均对齐完整音频包的范围，或排除该音轨。" };
+      case "clip_audio_edit_unsupported":
+        return { title: "无法保留此 AAC 音轨的时间编辑", description: "请避开编码延迟和尾部填充影响的范围，或排除该音轨。" };
+      case "clip_audio_history_mismatch":
+        return { title: "截取会改变解码后的音频", description: "该切点的 AAC 解码需要前面的样本。请另选范围或排除该音轨。" };
+      case "clip_audio_verification_failed":
+        return { title: "AAC 音轨校验失败", description: "暂存音频的压缩包、时间戳或解码样本与源不符。可查看任务日志。" };
       case "clip_full_index_required":
         return { title: "请先建立完整索引", description: "截片预检需要完整索引来确认起止帧。" };
       case "clip_boundary_unsafe":
@@ -897,7 +914,7 @@ export const zhCN: Dictionary = {
       case "clip_range_limit":
         return { title: "截取范围过长", description: "请选择最多 60 秒且不超过 2,048 帧的范围。" };
       case "clip_excluded_tracks":
-        return { title: "仅导出所选视频轨", description: "MP4 文件会省略标记为「排除」的轨道。" };
+        return { title: "省略标记为排除的轨道", description: "MP4 文件只包含计划中标记为原码复制的轨道。" };
       case "clip_excluded_chapters":
         return { title: "省略源章节", description: "导出的 MP4 将省略章节信息。" };
       case "clip_verification_failed":

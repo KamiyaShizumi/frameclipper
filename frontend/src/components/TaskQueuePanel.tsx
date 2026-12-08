@@ -127,6 +127,7 @@ export function TaskQueuePanel({
                           snap.result.actual_range.count)}
                       </span>
                     )}
+                    {snap.result.audio_copy && <span>{t.tasks.aacVerified(snap.result.audio_copy.packet_count)}</span>}
                     <span className="fc-mono">
                       {t.tasks.globalNumbers}: {snap.result.global_numbers.join(", ")}
                     </span>

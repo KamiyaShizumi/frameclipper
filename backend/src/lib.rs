@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod aac_clip;
 mod clip;
 mod demand;
 mod desktop;
@@ -11,6 +12,7 @@ mod hdr_png;
 mod index;
 mod index_cache;
 mod media;
+mod mp4_edit;
 mod preview;
 mod process;
 mod raw;

@@ -487,6 +487,7 @@ export function App({
       const firstVideo = opened.streams.find((s) => s.kind === "video");
       const firstAudio = opened.streams.find((s) => s.kind === "audio");
       setMedia(opened);
+      if (transport.mode === "live") setForm((prev) => ({ ...prev, streamSelections: {} }));
       setPreviewAudioStream(firstAudio ? String(firstAudio.index) : "");
       setTimelineZoom(loadTimelineView(opened).zoom);
       if (plan) setPlanStale("changed");
@@ -709,10 +710,15 @@ export function App({
           setPreflightError(formatErrorNotice({ code: lastParsed.errorCode ?? "invalid_target", details: {} }));
           return;
         }
-        const selections = Object.entries(form.streamSelections).map(([idx, action]) => ({
-          stream_index: Number(idx),
-          action,
-        }));
+        const selections = transport.mode === "live"
+          ? media.streams.filter((stream) => stream.index !== activeStreamIndex).map((stream) => ({
+              stream_index: stream.index,
+              action: form.streamSelections[stream.index] ?? "exclude",
+            }))
+          : Object.entries(form.streamSelections).map(([idx, action]) => ({
+              stream_index: Number(idx),
+              action,
+            }));
         request = {
           ...base,
           kind: "clip",

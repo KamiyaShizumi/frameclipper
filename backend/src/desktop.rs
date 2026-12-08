@@ -809,27 +809,44 @@ impl Session {
         }
         let (source, stream, directory, source_name) = self.export_destination(payload)?;
         crate::clip::check_video(&source, stream)?;
-        let mut excluded = HashSet::new();
+        let mut addressed = HashSet::new();
+        let mut audio = None;
         for selection in payload["streams"].as_array().ok_or_else(invalid)? {
             let index = typed::<u32>(&selection["stream_index"])?;
-            if !source.streams.iter().any(|track| track.index == index) || !excluded.insert(index) {
+            let track = source
+                .streams
+                .iter()
+                .find(|track| track.index == index)
+                .ok_or_else(invalid)?;
+            if !addressed.insert(index) {
                 return Err(invalid());
             }
-            if selection["action"] != if index == stream { "retain" } else { "exclude" } {
-                return Err(Failure::new(
-                    "clip_video_only",
-                    "Exclude all tracks except the reference video.",
-                ));
+            match (index == stream, selection["action"].as_str()) {
+                (true, Some("retain")) | (false, Some("exclude")) => {}
+                (false, Some("retain")) if track.kind == crate::StreamKind::Audio => {
+                    if audio.replace(index).is_some() {
+                        return Err(Failure::new(
+                            "clip_audio_single_track",
+                            "Retain at most one AAC track.",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(Failure::new(
+                        "clip_video_only",
+                        "Select the reference video and at most one AAC track. Exclude other tracks.",
+                    ));
+                }
             }
         }
         if source
             .streams
             .iter()
-            .any(|track| track.index != stream && !excluded.contains(&track.index))
+            .any(|track| track.index != stream && !addressed.contains(&track.index))
         {
             return Err(Failure::new(
                 "clip_video_only",
-                "Exclude all tracks except the reference video.",
+                "Choose whether to exclude or retain each non-reference track.",
             ));
         }
         let address = |key| typed::<Address>(&payload[key]);
@@ -867,9 +884,10 @@ impl Session {
                     "Build the full index to verify both clip boundaries.",
                 )
             })??;
-        let clip = crate::clip::Clip::prepare(&self.tools, &source, stream, selected, cancel)?;
+        let clip =
+            crate::clip::Clip::prepare(&self.tools, &source, stream, audio, selected, cancel)?;
         let mut confirmations = Vec::new();
-        if source.streams.len() > 1 {
+        if source.streams.len() > 1 + usize::from(audio.is_some()) {
             confirmations.push("clip_excluded_tracks");
         }
         if !source.chapters.is_empty() {
@@ -879,7 +897,7 @@ impl Session {
             payload: payload.clone(),
             source,
             stream,
-            selection: Selection::Clip(clip),
+            selection: Selection::Clip(Box::new(clip)),
             directory,
             source_name,
             confirmations,

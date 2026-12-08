@@ -119,6 +119,16 @@ export interface Notice {
 export type StreamAction = "copy" | "remux" | "lossless_encode" | "native_pixels" | "lossy_encode" | "retime" | "separate" | "exclude" | "unsupported";
 export type StreamPlan = { stream_index: number; action: StreamAction };
 
+export interface AudioCopy {
+  stream_index: number;
+  sample_rate: number;
+  channels: number;
+  packet_count: number;
+  sample_count: number;
+  source_start_sample: IntegerString;
+  source_end_sample: IntegerString;
+}
+
 export interface ExportPlan {
   plan_id: string;
   revision: number;
@@ -129,6 +139,7 @@ export interface ExportPlan {
   range_evidence: "estimated" | "verified" | null;
   frames: number[];
   streams: StreamPlan[];
+  audio_copy?: AudioCopy | null;
   warnings: Notice[];
   confirmations: (Notice & { confirmation_id: string })[];
   output_directory: string | null;
@@ -146,6 +157,7 @@ export interface ExportResult {
   actual_range: FrameRange | null;
   frames: number[];
   streams: StreamPlan[];
+  audio_copy?: AudioCopy | null;
   validation: "default" | "deep" | "simulated";
   warnings: Notice[];
 }

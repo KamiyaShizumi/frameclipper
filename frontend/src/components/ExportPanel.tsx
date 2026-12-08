@@ -404,9 +404,9 @@ export function ExportPanel({
               <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                 {media.streams.map((stream) => {
                   const isRef = stream.index === activeVideoStreamIndex;
-                  const currentAction = form.streamSelections[stream.index] ?? "retain";
+                  const currentAction = form.streamSelections[stream.index] ?? (live ? "exclude" : "retain");
                   const options: { value: StreamSelection["action"]; label: string }[] =
-                    stream.kind === "subtitle"
+                    !live && stream.kind === "subtitle"
                       ? [
                           { value: "retain", label: t.exportPanel.streamRetain },
                           { value: "separate", label: t.exportPanel.streamSeparate },
@@ -451,6 +451,8 @@ export function ExportPanel({
                         <span style={{ fontSize: 11, color: "var(--aqua-700)", fontWeight: 600, whiteSpace: "nowrap" }}>
                           {t.exportPanel.referenceStreamLocked}
                         </span>
+                      ) : live && stream.kind !== "audio" ? (
+                        <span className="fc-live-hint">{t.exportPanel.streamExclude}</span>
                       ) : (
                         <div style={{ width: 132, flexShrink: 0 }}>
                           <FcSelect

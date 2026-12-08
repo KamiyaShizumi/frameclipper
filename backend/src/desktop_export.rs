@@ -37,7 +37,7 @@ pub(crate) enum Selection {
         targets: Vec<Target>,
         may_archive_rpu: bool,
     },
-    Clip(Clip),
+    Clip(Box<Clip>),
 }
 
 impl Prepared {
@@ -52,8 +52,8 @@ impl Prepared {
         match &self.selection {
             Selection::Still { format, .. } => json!([{"stream_index":self.stream,
                 "action":if *format == Format::Raw {"native_pixels"} else {"lossless_encode"}}]),
-            Selection::Clip(_) => json!(self.source.streams.iter().map(|stream|
-                json!({"stream_index":stream.index,"action":if stream.index == self.stream {"copy"} else {"exclude"}})
+            Selection::Clip(clip) => json!(self.source.streams.iter().map(|stream|
+                json!({"stream_index":stream.index,"action":if stream.index == self.stream || Some(stream.index) == clip.audio_stream() {"copy"} else {"exclude"}})
             ).collect::<Vec<_>>()),
         }
     }
@@ -62,6 +62,13 @@ impl Prepared {
         match &self.selection {
             Selection::Still { targets, .. } => targets.len(),
             Selection::Clip(_) => 1,
+        }
+    }
+
+    fn audio_copy(&self) -> Option<&crate::aac_clip::AudioCopy> {
+        match &self.selection {
+            Selection::Still { .. } => None,
+            Selection::Clip(clip) => clip.audio_copy(),
         }
     }
 }
@@ -158,7 +165,7 @@ impl Exports {
             "plan_id":id, "revision":1, "request":prepared.payload, "frames":number_list,
             "status":if confirmed.is_empty() {"ready"} else {"needs_confirmation"},
             "requested_range":range, "actual_range":range, "range_evidence":"verified",
-            "streams":prepared.streams(),
+            "streams":prepared.streams(), "audio_copy":prepared.audio_copy(),
             "warnings":[], "confirmations":confirmed, "output_directory":display(&prepared.directory),
             "expected_outputs":prepared.item_count(), "filename_templates":names,
         });
@@ -232,7 +239,7 @@ impl Exports {
             };
             let result = (!execution.paths.is_empty()).then(|| json!({"output_paths":execution.paths,
                 "global_numbers":execution.numbers,"actual_range":plan.range(),"frames":execution.frames,
-                "streams":plan.streams(),
+                "streams":plan.streams(),"audio_copy":plan.audio_copy(),
                 "validation":if matches!(plan.selection, Selection::Clip(_)) {json!("deep")} else {plan.payload["validation"].clone()},
                 "warnings":plan.confirmations.iter().map(|code| json!({"code":code,"details":{}})).collect::<Vec<_>>()
             }));
