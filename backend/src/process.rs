@@ -8,7 +8,7 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread;
@@ -60,12 +60,17 @@ pub(crate) enum RunLimit<'a> {
     Deadline(Duration),
     Output(&'a AtomicBool),
     BoundedOutput(&'a AtomicBool, Duration),
+    ActiveOutput {
+        absolute: Duration,
+        last_write: &'a Mutex<Instant>,
+    },
 }
 
 impl RunLimit<'_> {
     fn deadline(&self) -> Option<Duration> {
         match self {
             Self::Deadline(timeout) | Self::BoundedOutput(_, timeout) => Some(*timeout),
+            Self::ActiveOutput { absolute, .. } => Some(*absolute),
             Self::Output(_) => None,
         }
     }
@@ -73,8 +78,15 @@ impl RunLimit<'_> {
     fn output_reached(&self) -> bool {
         match self {
             Self::Output(flag) | Self::BoundedOutput(flag, _) => flag.load(Ordering::Acquire),
-            Self::Deadline(_) => false,
+            Self::Deadline(_) | Self::ActiveOutput { .. } => false,
         }
+    }
+
+    fn timed_out(&self, started: Instant, now: Instant) -> bool {
+        self.deadline()
+            .is_some_and(|timeout| now.duration_since(started) >= timeout)
+            || matches!(self, Self::ActiveOutput { last_write, .. }
+                if now.saturating_duration_since(*last_write.lock().unwrap()) >= PROBE_TIMEOUT)
     }
 }
 
@@ -136,8 +148,7 @@ pub(crate) fn run<T: Send>(
         let status = loop {
             let stop = cancellation.check().err().or_else(|| {
                 limit
-                    .deadline()
-                    .is_some_and(|timeout| started.elapsed() >= timeout)
+                    .timed_out(started, Instant::now())
                     .then(|| Failure::new("tool_timeout", "The tool exceeded its time limit."))
             });
             if let Some(error) = stop {
@@ -213,6 +224,46 @@ pub(crate) fn capture(reader: &mut dyn Read) -> Result<Vec<u8>> {
         ));
     }
     Ok(bytes)
+}
+
+pub(crate) struct TrackedOutput<'a> {
+    pub(crate) reader: &'a mut dyn Read,
+    pub(crate) last_write: &'a Mutex<Instant>,
+}
+
+impl Read for TrackedOutput<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let read = self.reader.read(buffer)?;
+        if read > 0 {
+            *self.last_write.lock().unwrap() = Instant::now();
+        }
+        Ok(read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_output_retains_both_idle_and_absolute_deadlines() {
+        let start = Instant::now();
+        let last_write = Mutex::new(start);
+        let budget = RunLimit::ActiveOutput {
+            absolute: Duration::from_secs(150),
+            last_write: &last_write,
+        };
+        let time = |seconds| start + Duration::from_secs(seconds);
+
+        assert!(!budget.timed_out(start, time(59)));
+        assert!(budget.timed_out(start, time(60)));
+        *last_write.lock().unwrap() = time(58);
+        assert!(!budget.timed_out(start, time(117)));
+        assert!(budget.timed_out(start, time(118)));
+        *last_write.lock().unwrap() = time(149);
+        assert!(!budget.timed_out(start, time(149)));
+        assert!(budget.timed_out(start, time(150)));
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

@@ -3,6 +3,7 @@
 use crate::aac_clip::{AacClip, AudioCopy, VideoClock};
 use crate::export_files::Stage;
 use crate::media::{args, decoder_args, display_micros};
+use crate::process::PROBE_TIMEOUT;
 use crate::source::guard_source_read;
 use crate::{Cancellation, CommandRecord, Failure, Frame, FrameIndex, MediaSource, Result, Tools};
 use serde::{Deserialize, Serialize};
@@ -12,11 +13,14 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 const MAX_FRAMES: usize = 2048;
 const MAX_SECONDS: i128 = 60;
 const MIN_PARALLEL_FRAMES: usize = 120;
 const MAX_PARALLEL_PIXELS: u64 = 1920 * 1080;
+const UHD_PIXEL_RATE_ALLOWANCE: u64 = 32_000_000;
+const MAX_UHD_VERIFY_SECONDS: u64 = 600;
 
 #[derive(Serialize)]
 pub(crate) struct Range {
@@ -35,6 +39,7 @@ pub(crate) struct Selection {
     timescale: u32,
     seek: String,
     parallel_decode: bool,
+    video_verify_budget: Duration,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +92,18 @@ fn pts(frame: &Frame) -> Result<i64> {
         .pts
         .filter(|pts| frame.presentation_tick == Some(*pts))
         .ok_or_else(unsafe_boundary)
+}
+
+fn video_verify_budget(frames: &[Frame]) -> Duration {
+    if !frames
+        .iter()
+        .all(|frame| (frame.width, frame.height) == (Some(3840), Some(2160)))
+    {
+        return PROBE_TIMEOUT;
+    }
+    // Hashing UHD pixels scales with the amount of decoded data.
+    let seconds = (3840 * 2160 * frames.len() as u64).div_ceil(UHD_PIXEL_RATE_ALLOWANCE);
+    Duration::from_secs(seconds.clamp(PROBE_TIMEOUT.as_secs(), MAX_UHD_VERIFY_SECONDS))
 }
 
 impl Selection {
@@ -156,6 +173,7 @@ impl Selection {
                                 && u64::from(width) * u64::from(height) <= MAX_PARALLEL_PIXELS
                         })
                 }),
+            video_verify_budget: video_verify_budget(frames),
         })
     }
 }
@@ -696,9 +714,13 @@ fn decoded(
         "framehash",
         "-hash",
         "sha256",
-        "pipe:1",
     ]));
-    let text = tools.clip_command(false, &arguments, cancel, commands)?;
+    if selection.video_verify_budget > PROBE_TIMEOUT {
+        arguments.extend(args(&["-flush_packets", "1"]));
+    }
+    arguments.extend(args(&["pipe:1"]));
+    let text =
+        tools.clip_pixel_hash(&arguments, selection.video_verify_budget, cancel, commands)?;
     text.lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(|line| {
@@ -720,7 +742,36 @@ mod tests {
     use super::*;
     use crate::{DurationSource, TimeBase, TimestampSource};
     use std::io::Cursor;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
+
+    #[test]
+    fn only_a_sufficiently_large_uhd_clip_gets_a_longer_pixel_budget() {
+        let mut frame = Frame {
+            number: 1,
+            pts: Some(0),
+            dts: Some(0),
+            presentation_tick: Some(0),
+            duration_tick: Some(1000),
+            timestamp_source: TimestampSource::PresentationTimestamp,
+            duration_source: DurationSource::DecodedFrame,
+            keyframe_candidate: Some(true),
+            picture_type: None,
+            width: Some(3840),
+            height: Some(2160),
+            pixel_format: None,
+        };
+        assert_eq!(
+            video_verify_budget(&vec![frame.clone(); 192]),
+            PROBE_TIMEOUT
+        );
+        assert_eq!(
+            video_verify_budget(&vec![frame.clone(); 576]),
+            Duration::from_secs(150)
+        );
+        frame.width = Some(1920);
+        frame.height = Some(1080);
+        assert_eq!(video_verify_budget(&vec![frame; 576]), PROBE_TIMEOUT);
+    }
 
     fn wait_for_cancel(token: &Cancellation, _: &mut Vec<CommandRecord>) -> Result<Vec<Decoded>> {
         let started = Instant::now();

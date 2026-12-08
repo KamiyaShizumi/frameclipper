@@ -2,7 +2,7 @@
 
 use crate::index::{MAX_INDEX_FRAMES, scan_frames};
 use crate::preview::{MAX_INPUT_PIXELS, dimensions, read_png};
-use crate::process::{PROBE_TIMEOUT, RunLimit, capture, fingerprint, run};
+use crate::process::{PROBE_TIMEOUT, RunLimit, TrackedOutput, capture, fingerprint, run};
 use crate::raw::MAX_RAW_PIXELS;
 use crate::source::{FingerprintScope, guard_source_read, local_path, runtime_temp};
 use crate::{
@@ -16,6 +16,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -1061,6 +1062,39 @@ impl Tools {
         let text = self.execute_text(executable, arguments, cancellation, commands)?;
         check_diagnostics(commands)?;
         Ok(text)
+    }
+
+    pub(crate) fn clip_pixel_hash(
+        &self,
+        arguments: &[OsString],
+        budget: Duration,
+        cancellation: &Cancellation,
+        commands: &mut Vec<CommandRecord>,
+    ) -> Result<String> {
+        if budget == PROBE_TIMEOUT {
+            return self.clip_command(false, arguments, cancellation, commands);
+        }
+        let last_write = Mutex::new(Instant::now());
+        let bytes = run(
+            &self.ffmpeg,
+            &self.temp,
+            arguments,
+            cancellation,
+            RunLimit::ActiveOutput {
+                absolute: budget,
+                last_write: &last_write,
+            },
+            |reader| {
+                capture(&mut TrackedOutput {
+                    reader,
+                    last_write: &last_write,
+                })
+            },
+            commands,
+        )?;
+        check_diagnostics(commands)?;
+        String::from_utf8(bytes)
+            .map_err(|error| Failure::new("tool_output_invalid", error.to_string()))
     }
 }
 
