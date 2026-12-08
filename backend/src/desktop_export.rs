@@ -87,7 +87,7 @@ impl Exports {
             })
             .collect();
         let main = format!(
-            "{}.{{frame}}.{{number}}.{}",
+            "{}.{{frame}}.{{sequence}}.{}",
             prepared.source_name,
             prepared.format.extension()
         );
@@ -99,7 +99,7 @@ impl Exports {
             "plan_id":id, "revision":1, "request":prepared.payload, "frames":number_list,
             "status":if confirmed.is_empty() {"ready"} else {"needs_confirmation"},
             "requested_range":null, "actual_range":null, "range_evidence":"verified",
-            "streams":[{"stream_index":prepared.stream, "action":if prepared.format == Format::Png {"lossless_encode"} else {"native_pixels"}}],
+            "streams":[{"stream_index":prepared.stream, "action":if prepared.format == Format::Raw {"native_pixels"} else {"lossless_encode"}}],
             "warnings":[], "confirmations":confirmed, "output_directory":display(&prepared.directory),
             "expected_outputs":number_list.len(), "filename_templates":names,
         });
@@ -173,7 +173,7 @@ impl Exports {
             };
             let result = (!execution.paths.is_empty()).then(|| json!({"output_paths":execution.paths,
                 "global_numbers":execution.numbers,"actual_range":null,"frames":execution.frames,
-                "streams":[{"stream_index":plan.stream,"action":if plan.format == Format::Png {"lossless_encode"} else {"native_pixels"}}],
+                "streams":[{"stream_index":plan.stream,"action":if plan.format == Format::Raw {"native_pixels"} else {"lossless_encode"}}],
                 "validation":plan.payload["validation"],"warnings":plan.confirmations.iter().map(|code| json!({"code":code,"details":{}})).collect::<Vec<_>>()
             }));
             execution.update(phase, false, json!(result), failure);

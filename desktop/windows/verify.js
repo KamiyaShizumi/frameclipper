@@ -137,6 +137,8 @@ void (async () => {
     await waitFor(() => !start.disabled, "confirmed export");
     start.click();
     await waitFor(() => task?.phase === "succeeded" && task.result?.output_paths.length === 1, "exported PNG");
+    await waitFor(() => right.innerText.includes("Files written"), "real export result label");
+    if (right.innerText.includes("Simulated export complete")) throw new Error("A real export was shown as simulated");
     await waitFor(() => !document.querySelector(".fc-media-progress"), "the short fixture index to finish in the background");
     window.__frameClipperVerification = { ok: true, first_frame_ms: firstMs, next_frame_ms: stepMs,
       width: second.naturalWidth, height: second.naturalHeight, preview_changed: true, picker: true,

@@ -164,6 +164,11 @@ def verify_export(service, fixture, work, tools, env):
     png, = map(Path, task["result"]["output_paths"])
     assert task["result"]["global_numbers"] == ["2"]
     assert png.name == f"{fixture.name}.1.2.png" and collision.read_bytes() == b"existing output"
+    def verify_portable(source_fixture, format, pixel_format, magic):
+        task = wait_for(start(get_plan("lossless_image", format)), "succeeded")
+        image, = map(Path, task["result"]["output_paths"])
+        assert image.read_bytes().startswith(magic)
+        assert decode(image, pixel_format) == decode(source_fixture, pixel_format, "scale=iw:ih")
 
     def decode(path, fmt, vf=None):
         args = [tools / "ffmpeg.exe", "-v", "error", "-xerror", "-threads", "1", "-i", path]
@@ -184,6 +189,7 @@ def verify_export(service, fixture, work, tools, env):
     source = service.call("openMedia", path=str(hdr))
     common.update(source=source["source"])
     service.call("planExport", error="hdr_png_unavailable", **common, mode="lossless_image", format="png")
+    service.call("planExport", error="still_sdr_only", **common, mode="lossless_image", format="pam")
     service.call("planExport", error="still_format_unavailable", **common, mode="lossless_image", format="jxl")
     conflict_sidecar = output / f"{hdr.name}.1.3.raw.json"
     conflict_sidecar.write_bytes(b"existing sidecar")
@@ -212,10 +218,15 @@ def verify_export(service, fixture, work, tools, env):
     png16, = map(Path, task["result"]["output_paths"])
     assert png16.read_bytes()[24:26] == bytes([16, 2])
     assert decode(png16, "rgb48be") == decode(sdr, "rgb48be", "scale=iw:ih")
+    for file_format, magic in (("ppm", b"P6\n"), ("pam", b"P7\n")):
+        verify_portable(sdr, file_format, "rgb48be", magic)
+    common.update(source=service.call("openMedia", path=str(fixture))["source"])
+    for file_format, magic in (("ppm", b"P6\n"), ("pam", b"P7\n")):
+        verify_portable(fixture, file_format, "rgb24", magic)
     assert all(not filename.name.endswith(".next") for filename in output.iterdir())
     return dict(png_matches_reference=True, raw_10bit_matches_reference=True, hdr_png_blocked=True,
                 approval_required=True, collision_safe=True, cancelled=True, retry_replans=True,
-                png_16bit_matches_reference=True)
+                png_16bit_matches_reference=True, portable_formats_8bit_and_16bit=True)
 
 
 def verify(package, work):

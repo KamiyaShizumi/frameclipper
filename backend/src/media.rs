@@ -731,10 +731,10 @@ impl Tools {
             "-threads:v",
             "1",
         ]));
-        let codec = if muxer == "image2pipe" {
-            "png"
-        } else {
-            "rawvideo"
+        let (codec, muxer) = match muxer {
+            "png" | "ppm" | "pam" => (muxer, "image2pipe"),
+            "framehash" => ("rawvideo", "framehash"),
+            _ => ("rawvideo", "rawvideo"),
         };
         arguments.extend(args(&["-c:v", codec, "-pix_fmt"]));
         arguments.push(format!("+{format}").into());
@@ -771,12 +771,14 @@ impl Tools {
         result.map_err(|error: Failure| error.with_commands(commands))
     }
 
-    pub(crate) fn verify_png_file(
+    pub(crate) fn verify_image_file(
         &self,
         path: &Path,
+        image: &str,
         format: &str,
         cancel: &Cancellation,
     ) -> Result<(u64, String)> {
+        let demuxer = format!("{image}_pipe");
         let mut arguments = args(&[
             "-v",
             "error",
@@ -785,12 +787,21 @@ impl Tools {
             "-protocol_whitelist",
             "file",
             "-f",
-            "png_pipe",
+            &demuxer,
             "-threads",
             "1",
             "-i",
         ]);
         arguments.push(path.as_os_str().to_owned());
+        if image != "png" && format == "rgb48be" {
+            // The Netpbm decoders expose 16-bit RGB in native byte order.
+            arguments.extend(args(&[
+                "-filter_threads",
+                "1",
+                "-vf",
+                "scale=iw:ih,format=rgb48be",
+            ]));
+        }
         arguments.extend(args(&[
             "-frames:v",
             "1",

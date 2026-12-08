@@ -636,12 +636,7 @@ impl Session {
         let stream = typed::<u32>(&payload["stream_index"])?;
         let source = Arc::clone(self.media_for(&reference)?);
         let video = Tools::video_stream(&source, stream)?;
-        if format == Format::Png && crate::still::hdr(&video.details) {
-            return Err(Failure::new(
-                "hdr_png_unavailable",
-                "Use native RAW for HDR in this build.",
-            ));
-        }
+        format.validate_color(&video.details)?;
         let path = payload["output_directory"]
             .as_str()
             .or(self.settings.output_directory.as_deref())
@@ -766,10 +761,10 @@ impl Session {
             }
         }
         source.identity.recheck(cancel)?;
-        let confirmations = if format == Format::Png {
-            vec!["still_rgb_conversion", "still_png_metadata_limits"]
-        } else {
-            vec!["still_raw_metadata_limits"]
+        let confirmations = match format {
+            Format::Png => vec!["still_rgb_conversion", "still_png_metadata_limits"],
+            Format::Ppm | Format::Pam => vec!["still_rgb_conversion", "still_pnm_metadata_limits"],
+            Format::Raw => vec!["still_raw_metadata_limits"],
         };
         Ok(self.exports.prepare(Prepared {
             payload: payload.clone(),

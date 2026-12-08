@@ -249,6 +249,7 @@ export interface Dictionary {
     retryTask: string;
     viewLog: string;
     simulatedNotice: string;
+    writtenFiles: string;
     outputPaths: string;
     globalNumbers: string;
     validationLabel: string;
@@ -614,6 +615,7 @@ export const zhCN: Dictionary = {
     retryTask: "重新预检并重试",
     viewLog: "日志与结果",
     simulatedNotice: "模拟导出完成",
+    writtenFiles: "已写入的文件",
     outputPaths: "输出路径",
     globalNumbers: "全局序号",
     validationLabel: "验证状态",
@@ -627,7 +629,7 @@ export const zhCN: Dictionary = {
     running: "处理中",
     verifying: "验证中",
     committing: "提交中",
-    succeeded: "模拟完成",
+    succeeded: "已完成",
     failed: "失败",
     cancelled: "已取消",
     interrupted: "已中断",
@@ -839,9 +841,13 @@ export const zhCN: Dictionary = {
       case "hdr_png_unavailable":
         return { title: "此版本的 PNG 导出仅支持 SDR", description: "当前编码器无法可靠写入 HDR 母版数据。请选择原生像素和 RAW。" };
       case "still_format_unavailable":
-        return { title: "此格式尚未开放", description: "可用组合为原生 RAW 和符合条件的 SDR PNG。" };
+        return { title: "此格式尚未开放", description: "可用组合为原生 RAW 和符合条件的 SDR PNG、PPM、PAM。" };
+      case "still_sdr_only":
+        return { title: "此格式仅支持 SDR", description: "HDR 视频请选择原生像素和 RAW。" };
       case "still_rgb_conversion":
-        return { title: "确认转换为 RGB", description: "保留原始尺寸。YUV 会重采样为 RGB。8 位源使用每通道 8 位，10 位源使用每通道 16 位 PNG。PNG 编码无损，转换后的像素可独立校验。" };
+        return { title: "确认转换为 RGB", description: "保留原始尺寸。YUV 会重采样为 RGB。8 位源使用每通道 8 位，10 位源使用每通道 16 位。输出像素会与转换后的像素独立核对。" };
+      case "still_pnm_metadata_limits":
+        return { title: "确认 PPM 或 PAM 元数据范围", description: "文件保留 RGB 像素和位深。色彩标记、旋转、像素宽高比和视频专用元数据将省略。" };
       case "still_png_metadata_limits":
         return { title: "确认 PNG 元数据范围", description: "旋转、交错扫描和视频专用元数据可能无法写入。当前导出不会旋转或去隔行。" };
       case "still_raw_metadata_limits":

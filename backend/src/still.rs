@@ -15,6 +15,8 @@ use std::path::PathBuf;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Format {
     Png,
+    Ppm,
+    Pam,
     Raw,
 }
 
@@ -22,14 +24,27 @@ impl Format {
     pub(crate) fn extension(self) -> &'static str {
         match self {
             Self::Png => "png",
+            Self::Ppm => "ppm",
+            Self::Pam => "pam",
             Self::Raw => "raw",
         }
     }
 
     pub(crate) fn validate(self, stream: &Stream, frame: &Frame) -> Result<()> {
         RawLayout::for_frame(frame)?;
-        if self == Self::Png && hdr(&stream.details) {
-            return Err(hdr_unavailable());
+        self.validate_color(&stream.details)
+    }
+
+    pub(crate) fn validate_color(self, details: &Value) -> Result<()> {
+        if self != Self::Raw && hdr(details) {
+            return Err(if self == Self::Png {
+                hdr_unavailable()
+            } else {
+                Failure::new(
+                    "still_sdr_only",
+                    "This image format is limited to SDR. Select native RAW for HDR.",
+                )
+            });
         }
         Ok(())
     }
@@ -59,11 +74,11 @@ impl StillInput<'_> {
         let stream = Tools::video_stream(self.source, self.stream)?;
         self.format.validate(stream, frame)?;
         let layout = RawLayout::for_frame(frame)?;
-        let is_png = self.format == Format::Png;
-        let format = match (self.format, layout.sample_bits) {
-            (Format::Png, 8) => "rgb24",
-            (Format::Png, _) => "rgb48be",
-            (Format::Raw, _) => layout.pixel_format,
+        let image = self.format != Format::Raw;
+        let format = match (image, layout.sample_bits) {
+            (true, 8) => "rgb24",
+            (true, _) => "rgb48be",
+            (false, _) => layout.pixel_format,
         };
         let time_base = stream.time_base;
         let metadata = match time_base.map(|base| {
@@ -76,36 +91,36 @@ impl StillInput<'_> {
             }
             _ => None,
         };
-        if is_png && metadata.as_ref().is_some_and(hdr) {
-            return Err(hdr_unavailable());
+        if let Some(metadata) = &metadata {
+            self.format.validate_color(metadata)?;
         }
         let command = |muxer| {
             self.tools
                 .still_output(self.source, self.stream, self.target, format, muxer, cancel)
         };
-        let bytes = command(if is_png { "image2pipe" } else { "rawvideo" })?;
-        let path = if is_png {
-            verify_png(
-                &bytes,
-                &layout,
-                if layout.sample_bits == 8 { 8 } else { 16 },
-            )?;
-            self.stage.write("frame.png", &bytes)?
-        } else {
-            self.stage.write("frame.raw", &bytes)?
-        };
+        let bytes = command(self.format.extension())?;
+        let bits = if layout.sample_bits == 8 { 8 } else { 16 };
+        match self.format {
+            Format::Png => verify_png(&bytes, &layout, bits)?,
+            Format::Ppm | Format::Pam => verify_pnm(self.format, &bytes, &layout, bits)?,
+            Format::Raw => {}
+        }
+        let path = self
+            .stage
+            .write(&format!("frame.{}", self.format.extension()), &bytes)?;
         drop(bytes);
         verifying();
         let report = command("framehash")?;
         let text = std::str::from_utf8(&report).map_err(io::Error::other)?;
         let reference = parse_hash(text)?;
-        let actual = if is_png {
-            self.tools.verify_png_file(&path, format, cancel)?
+        let actual = if image {
+            self.tools
+                .verify_image_file(&path, self.format.extension(), format, cancel)?
         } else {
             let digest = fingerprint(&mut std::fs::File::open(&path)?, Some(cancel))?;
             (digest.bytes, digest.sha256)
         };
-        let expected_bytes = if is_png {
+        let expected_bytes = if image {
             u64::from(layout.width)
                 * u64::from(layout.height)
                 * if layout.sample_bits == 8 { 3 } else { 6 }
@@ -118,7 +133,7 @@ impl StillInput<'_> {
                 "The output samples differ from independently decoded reference samples.",
             ));
         }
-        if is_png {
+        if image {
             return Ok(vec![path]);
         }
         let meta = raw_metadata(
@@ -203,6 +218,26 @@ fn hdr_unavailable() -> Failure {
         "hdr_png_unavailable",
         "HDR PNG metadata cannot be preserved reliably by the bundled encoder. Choose native RAW.",
     )
+}
+
+fn verify_pnm(format: Format, bytes: &[u8], layout: &RawLayout, bits: u8) -> Result<()> {
+    let maximum = if bits == 8 { 255 } else { 65535 };
+    let (width, height) = (layout.width, layout.height);
+    let header = if format == Format::Ppm {
+        format!("P6\n{width} {height}\n{maximum}\n")
+    } else {
+        format!(
+            "P7\nWIDTH {width}\nHEIGHT {height}\nDEPTH 3\nMAXVAL {maximum}\nTUPLTYPE RGB\nENDHDR\n"
+        )
+    };
+    let pixels = width as usize * height as usize * 3 * usize::from(bits / 8);
+    if !bytes.starts_with(header.as_bytes()) || bytes.len() != header.len() + pixels {
+        return Err(Failure::new(
+            "still_output_invalid",
+            "The portable image header or raster length is invalid.",
+        ));
+    }
+    Ok(())
 }
 
 fn verify_png(bytes: &[u8], layout: &RawLayout, bits: u8) -> Result<()> {

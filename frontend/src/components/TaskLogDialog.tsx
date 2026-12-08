@@ -63,11 +63,12 @@ export function TaskLogDialog({ task, onClose }: TaskLogDialogProps) {
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         {snap.result && (
           <div className="fc-alert fc-alert--jade">
-            <strong>{t.tasks.simulatedNotice}</strong>
+            <strong>{snap.result.validation === "simulated" ? t.tasks.simulatedNotice : t.tasks.writtenFiles}</strong>
             <div>
               {t.tasks.validationLabel}:{" "}
               <span className="fc-mono">
-                {snap.result.validation === "simulated" ? t.tasks.validationSimulated : snap.result.validation}
+                {snap.result.validation === "simulated" ? t.tasks.validationSimulated
+                  : snap.result.validation === "deep" ? t.exportPanel.validationDeep : t.exportPanel.validationDefault}
               </span>
             </div>
             <div>

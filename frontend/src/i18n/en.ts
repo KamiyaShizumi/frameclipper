@@ -278,6 +278,7 @@ export const en: Dictionary = {
     retryTask: "Re-preflight & Retry",
     viewLog: "Log & Result",
     simulatedNotice: "Simulated export complete",
+    writtenFiles: "Files written",
     outputPaths: "Output Paths",
     globalNumbers: "Global Numbers",
     validationLabel: "Validation",
@@ -291,7 +292,7 @@ export const en: Dictionary = {
     running: "Running",
     verifying: "Verifying",
     committing: "Committing",
-    succeeded: "Simulated",
+    succeeded: "Completed",
     failed: "Failed",
     cancelled: "Cancelled",
     interrupted: "Interrupted",
@@ -503,9 +504,13 @@ export const en: Dictionary = {
       case "hdr_png_unavailable":
         return { title: "PNG export supports SDR in this build", description: "The encoder cannot reliably write HDR mastering metadata. Choose Native pixels and RAW." };
       case "still_format_unavailable":
-        return { title: "Format unavailable", description: "Choose native RAW or a supported SDR PNG combination." };
+        return { title: "Format unavailable", description: "Choose native RAW or a supported SDR PNG, PPM, or PAM combination." };
+      case "still_sdr_only":
+        return { title: "This format is limited to SDR", description: "Choose Native Pixels and RAW for HDR sources." };
       case "still_rgb_conversion":
-        return { title: "Confirm conversion to RGB", description: "Original dimensions are kept. YUV is resampled to RGB. PNG uses 8 bits per channel for 8-bit sources and 16 for 10-bit sources. The lossless encoding is verified against the converted pixels." };
+        return { title: "Confirm conversion to RGB", description: "Original dimensions are kept. YUV is resampled to RGB at 8 bits per channel for 8-bit sources or 16 for 10-bit sources. The output is verified against the converted pixels." };
+      case "still_pnm_metadata_limits":
+        return { title: "Confirm PPM or PAM metadata limits", description: "The file stores the RGB raster and its sample depth. Color tags, rotation, pixel aspect ratio and video-specific metadata are omitted." };
       case "still_png_metadata_limits":
         return { title: "Confirm PNG metadata limits", description: "Rotation, interlacing and video-specific metadata may be omitted. The exported pixels keep their original orientation and field layout." };
       case "still_raw_metadata_limits":

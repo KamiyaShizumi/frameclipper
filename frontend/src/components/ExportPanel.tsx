@@ -274,7 +274,7 @@ export function ExportPanel({
               <FcSelect
                 ariaLabel={t.exportPanel.stillFormat}
                 value={form.stillFormat}
-                options={(live ? [form.stillMode === "native_pixels" ? "raw" : "png"] as const : STILL_FORMATS).map((fmt) => ({
+                options={(live ? (form.stillMode === "native_pixels" ? ["raw"] : ["png", "ppm", "pam"]) as readonly StillFormat[] : STILL_FORMATS).map((fmt) => ({
                   value: fmt,
                   label: t.stillFormats[fmt],
                 }))}

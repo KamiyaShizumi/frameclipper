@@ -48,6 +48,8 @@ Rust 库的 `Tools::native_raw_frame` 接收源快照、索引、目标帧号和
 
 当前 RAW 支持 `yuv420p` 和 `yuv420p10le`，不改变有效像素样本。伴随 JSON 有原生平面规格、源帧时间、静态色彩和可探测的 HDR 字段，以及可用性说明。Dolby Vision 原始动态负载不随 RAW 图像保存。SDR PNG 按确认使用 8 位或 16 位 RGB，保持存储尺寸。导出时独立解码 PNG 并与按同等颜色转换得到的原始缓冲核对。HDR PNG 拒绝导出。固定 FFmpeg 的 PNG 编码器会写错 `mDCV`，显示用 PNG 保留 `cICP` 和 `cLLI`，省略该错误块。
 
+SDR PPM（P6）和 PAM（P7）以无压缩 RGB 写入保留尺寸的 8 位或 16 位像素。预检确认 RGB 转换及缺少色彩标记等元数据。后端检查完整头部与像素字节数，并独立解码核对每个输出。HDR 源使用 RAW。
+
 桌面预览对大于 2 MiB 的文件采用分布式抽样摘要，读取总量为 2 MiB，响应以 `identity.hash_scope: "sampled"` 标记。缓存页仍复核文件标识、大小和修改时间，索引与预览还会复核抽样摘要。抽样指纹可能无法发现采样范围外且保持文件大小、修改时间与标识不变的修改。CLI 媒体命令继续使用全文件 SHA-256。
 
 探测和定位通过 `rpc_progress` 报告当前阶段。桌面 UI 在 `getIndex` 和 `requestPreview` 中传递 `use_index_mode: true`。持久设置 `index_mode` 取 `on_demand`（默认）或 `full`。按需模式的索引页带 `on_demand: true`，启用按时间浏览的界面。完整模式使用 `getIndex` 的 `progressive: true` 启动独立后台扫描，返回已验证前缀、`indexing` 和可估算的 `progress_percent`。取消扫描发送 `cancelIndex`，已验证前缀仍可用于已有帧号。切换源、切换流或关闭窗口会停止旧解码。`startFullIndex` 只为当前流启用完整索引。

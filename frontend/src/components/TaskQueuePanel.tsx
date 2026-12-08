@@ -120,11 +120,11 @@ export function TaskQueuePanel({
 
                 {snap.result && (
                   <div className="fc-alert fc-alert--jade" style={{ fontSize: 11 }}>
-                    <strong>{t.tasks.simulatedNotice}</strong>
+                    <strong>{snap.result.validation === "simulated" ? t.tasks.simulatedNotice : t.tasks.writtenFiles}</strong>
                     <span className="fc-mono">
                       {t.tasks.globalNumbers}: {snap.result.global_numbers.join(", ")}
                     </span>
-                    <span className="fc-mono">
+                    <span className="fc-mono" style={{ overflowWrap: "anywhere" }}>
                       {snap.result.output_paths.join(" | ")}
                     </span>
                   </div>

@@ -122,7 +122,13 @@ impl Stage {
     }
 
     pub(crate) fn reset(&self) -> Result<()> {
-        for name in ["frame.png", "frame.raw", "frame.raw.json"] {
+        for name in [
+            "frame.png",
+            "frame.ppm",
+            "frame.pam",
+            "frame.raw",
+            "frame.raw.json",
+        ] {
             match fs::remove_file(self.root.join(name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
                 _ => {}
