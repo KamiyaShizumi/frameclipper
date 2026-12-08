@@ -22,7 +22,7 @@ void (async () => {
     const scheme = window.__frameClipperExpectedScheme;
     await waitFor(() => getComputedStyle(document.documentElement).colorScheme === scheme, "the selected appearance");
     if (document.querySelector(".fc-badge--mock, .fc-devsim") ||
-        !document.querySelector(".fc-export-status") || document.querySelector(".fc-export-panel")) {
+        !document.querySelector(".fc-panel--right input[readonly]")) {
       throw new Error("The Windows workspace exposed fixture controls");
     }
     open.click();
@@ -101,12 +101,49 @@ void (async () => {
     if (!about.textContent.includes("Copyright (C) 2026 KamiyaShizumi")) {
       throw new Error("The copyright notice was missing");
     }
+    about.querySelector(".fc-dialog__header button")?.click();
+    if (document.querySelector('[role="dialog"]')) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    }
+    await waitFor(() => !document.querySelector('[role="dialog"]'), "About closed");
+    const right = document.querySelector(".fc-panel--right");
+    const button = (root, label) => [...root.querySelectorAll("button")].find((item) => item.innerText.trim().includes(label));
+    const output = directory + "\\export-verification";
+    const choose = button(right, "Browse");
+    if (!choose) throw new Error("The export directory control is missing");
+    choose.click();
+    const picker = await waitFor(() => document.querySelector('[role="dialog"] input.fc-mono'), "output picker");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(picker, output);
+    picker.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector('[role="dialog"] .fc-input-group button').click();
+    await waitFor(() => [...document.querySelectorAll('[role="dialog"] input')].some((field) =>
+      field.readOnly && field.value.toLowerCase() === output.toLowerCase()) ||
+      document.querySelector('[role="dialog"] [role="listbox"]')?.textContent.includes("export verification directory ready"),
+      "output directory listed");
+    button(document.querySelector('[role="dialog"]'), "Select This Directory").click();
+    const destination = await waitFor(() => right.querySelector('input[readonly]')?.value, "export destination");
+    if (destination.toLowerCase() !== output.toLowerCase()) throw new Error("The output directory was not selected");
+    let task;
+    chrome.webview.addEventListener("message", ({ data }) => {
+      if (data?.kind === "rpc_response" && data.ok && data.result?.task_id) task = data.result;
+    });
+    button(right, "Run Preflight").click();
+    const confirm = await waitFor(() => right.querySelector(".fc-card--plan-needs_confirmation"), "real export plan");
+    const start = button(confirm, "Start Export");
+    if (!start?.disabled) throw new Error("Unapproved export was enabled");
+    const checks = [...confirm.querySelectorAll('[role="checkbox"]')];
+    if (checks.length !== 2) throw new Error("Expected two conversion and metadata confirmations");
+    checks.forEach((item) => item.click());
+    await waitFor(() => !start.disabled, "confirmed export");
+    start.click();
+    await waitFor(() => task?.phase === "succeeded" && task.result?.output_paths.length === 1, "exported PNG");
     await waitFor(() => !document.querySelector(".fc-media-progress"), "the short fixture index to finish in the background");
     window.__frameClipperVerification = { ok: true, first_frame_ms: firstMs, next_frame_ms: stepMs,
       width: second.naturalWidth, height: second.naturalHeight, preview_changed: true, picker: true,
       preview_bytes: secondHash.bytes, bounded_preview: true, keyboard_pane_resize: !compact,
       compact, viewport: [innerWidth, innerHeight], restored_locale: restoredLocale,
-      full_file_path: true, locale: "en", version, scheme, opening_progress: true, copyright: true };
+      full_file_path: true, locale: "en", version, scheme, opening_progress: true, copyright: true,
+      export_path: task.result.output_paths[0], export_confirmations: checks.length };
   } catch (error) {
     window.__frameClipperVerification = { ok: false, error: String(error), page: document.body.innerText.slice(0, 1400) };
   }

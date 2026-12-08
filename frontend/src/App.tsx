@@ -143,12 +143,17 @@ export function App({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [timelineZoom, setTimelineZoom] = useState(1);
 
-  const [form, setForm] = useState<ExportFormState>(() => initialForm("default"));
+  const [form, setForm] = useState<ExportFormState>(() => ({
+    ...initialForm("default"),
+    ...(transport.mode === "live" ? { batchTargets: "" } : {}),
+  }));
   const [plan, setPlan] = useState<ExportPlan | null>(null);
   const [planStale, setPlanStale] = useState(false);
   const [acceptedConfirmations, setAcceptedConfirmations] = useState<Record<string, boolean>>({});
   const [preflightError, setPreflightError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [checkingExport, setCheckingExport] = useState(false);
+  const preflightOperation = useRef<AbortController | null>(null);
 
   const [tasks, setTasks] = useState<Record<string, TaskRecord>>({});
   const [splitRatio, setSplitRatio] = useState(() => loadSplitRatio());
@@ -184,6 +189,28 @@ export function App({
       transport.cancelPreview?.(pending);
     }
   }, [transport]);
+
+  useEffect(() => {
+    if (transport.mode !== "live") return;
+    const running = Object.values(tasks).filter(({ snapshot }) =>
+      ["queued", "preflight", "running", "verifying", "committing"].includes(snapshot.phase));
+    if (!running.length) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      void Promise.allSettled(running.map(({ snapshot }) => transport.getTask(snapshot.task_id)))
+        .then((results) => {
+          if (!active) return;
+          setTasks((previous) => results.reduce(
+            (state, reply) => reply.status === "fulfilled" ? mergeTaskSnapshot(state, reply.value) : state,
+            previous,
+          ));
+        });
+    }, 400);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [tasks, transport]);
 
   const releaseActiveLocalHandle = useCallback(() => {
     const current = activeLocalHandleRef.current;
@@ -239,6 +266,9 @@ export function App({
     const unsubscribe = transport.subscribeToTasks((snapshot) => {
       setTasks((prev) => mergeTaskSnapshot(prev, snapshot));
     });
+    void transport.listTasks?.().then((snapshots) => {
+      if (active) setTasks((previous) => snapshots.reduce(mergeTaskSnapshot, previous));
+    }).catch(() => {});
     return () => {
       active = false;
       unsubscribe();
@@ -419,6 +449,7 @@ export function App({
     phase: MediaProgress["phase"],
     action: (options: MediaOperationOptions) => Promise<void>,
   ) => {
+    preflightOperation.current?.abort();
     cancelMediaOperation();
     const operation = new AbortController();
     mediaOperationRef.current = operation;
@@ -611,7 +642,12 @@ export function App({
   }, [activeStreamIndex, currentFrameNumber, demandNavigation, ensureFramePageLoaded, indexPage, isPlaying, media, preview, previewQuality, requestFramePreview]);
 
   const handleRunPreflight = useCallback(async () => {
-    if (!media || activeStreamIndex === null) return;
+    if (!media || activeStreamIndex === null || preflightOperation.current) return;
+    const operation = new AbortController();
+    preflightOperation.current = operation;
+    const generation = mediaGeneration.current;
+    setCheckingExport(true);
+    setPlan(null);
     setPreflightError(null);
     setExportError(null);
 
@@ -689,12 +725,20 @@ export function App({
         };
       }
 
-      const nextPlan = await transport.planExport(request);
+      const nextPlan = await transport.planExport(request, { signal: operation.signal });
+      if (operation.signal.aborted || mediaGeneration.current !== generation) return;
       setPlan(nextPlan);
       setPlanStale(false);
       setAcceptedConfirmations({});
     } catch (err) {
-      setPreflightError(formatErrorNotice(err));
+      if (!operation.signal.aborted && mediaGeneration.current === generation) {
+        setPreflightError(formatErrorNotice(err));
+      }
+    } finally {
+      if (preflightOperation.current === operation) {
+        preflightOperation.current = null;
+        setCheckingExport(false);
+      }
     }
   }, [activeStreamIndex, form, formatErrorNotice, indexPage, media, settings.output_directory, transport]);
 
@@ -722,6 +766,7 @@ export function App({
         return merged;
       });
       showToast(t.toasts.taskStarted(snapshot.task_id));
+      if (transport.mode === "live") setPlanStale(true);
     } catch (err) {
       setExportError(formatErrorNotice(err));
     }
@@ -1135,8 +1180,11 @@ export function App({
                 className="fc-panel fc-panel--right"
                 style={{ width: `${Math.round((1 - splitRatio) * 100)}%` }}
               >
-                {isMock ? <>
                 <ExportPanel
+                  live={!isMock}
+                  hasCurrentPreview={!isMock && timelinePosition !== null}
+                  checking={checkingExport}
+                  onCancelPreflight={() => preflightOperation.current?.abort()}
                   media={media}
                   index={indexPage}
                   precision={settings.precision}
@@ -1145,12 +1193,16 @@ export function App({
                   defaultOutputDirectory={settings.output_directory}
                   form={form}
                   onChangeForm={(patch) => {
+                    preflightOperation.current?.abort();
                     setForm((prev) => ({ ...prev, ...patch }));
                     if (plan) setPlanStale(true);
                   }}
                   onFillCurrentSingle={() => {
                     if (currentFrameNumber !== null) {
                       setForm((prev) => ({ ...prev, addressKind: "frame", singleTarget: String(currentFrameNumber) }));
+                      if (plan) setPlanStale(true);
+                    } else if (timelinePosition !== null) {
+                      setForm((prev) => ({ ...prev, addressKind: "time", singleTarget: timelinePosition.toFixed(9) }));
                       if (plan) setPlanStale(true);
                     }
                   }}
@@ -1198,18 +1250,15 @@ export function App({
                   onCancelTask={(id) =>
                     void transport
                       .cancelTask(id)
-                      .then(() => showToast(t.toasts.taskCancelled(id)))
+                      .then((snapshot) => {
+                        setTasks((previous) => mergeTaskSnapshot(previous, snapshot));
+                        if (isMock) showToast(t.toasts.taskCancelled(id));
+                      })
                       .catch((e) => setExportError(formatErrorNotice(e)))
                   }
                   onRetryTask={(id) => void handleRetryTask(id)}
                   onInspectTask={(task) => setInspectedTaskId(task.snapshot.task_id)}
                 />
-                </> : (
-                  <section className="fc-export-status">
-                    <h2>{t.panelExportTitle}</h2>
-                    <p>{t.mediaOpen.exportPending}</p>
-                  </section>
-                )}
               </div>
             </>
           )}

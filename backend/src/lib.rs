@@ -2,7 +2,9 @@
 
 mod demand;
 mod desktop;
+mod desktop_export;
 mod desktop_index;
+mod export_files;
 mod index;
 mod index_cache;
 mod media;
@@ -10,6 +12,7 @@ mod preview;
 mod process;
 mod raw;
 mod source;
+mod still;
 
 use serde::Serialize;
 use std::io;

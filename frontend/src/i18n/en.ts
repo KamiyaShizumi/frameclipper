@@ -258,6 +258,7 @@ export const en: Dictionary = {
   },
   streamActions: {
     copy: "Stream Copy",
+    native_pixels: "Native pixel samples",
     remux: "Remux (No Re-encode)",
     lossless_encode: "Lossless Re-encode",
     lossy_encode: "Lossy Re-encode",
@@ -495,6 +496,34 @@ export const en: Dictionary = {
         return { title: "Backend request timed out", description: "The media service did not respond in time. Please retry." };
       case "host_unavailable":
         return { title: "Media service stopped", description: "Restart Frame Clipper to continue." };
+      case "still_checking":
+        return { title: "Checking export", description: "Verifying the selected frames and output format." };
+      case "still_frame_number_pending":
+        return { title: "Frame number needs verification", description: "Build the full index for this video and run preflight again." };
+      case "hdr_png_unavailable":
+        return { title: "PNG export supports SDR in this build", description: "The encoder cannot reliably write HDR mastering metadata. Choose Native pixels and RAW." };
+      case "still_format_unavailable":
+        return { title: "Format unavailable", description: "Choose native RAW or a supported SDR PNG combination." };
+      case "still_rgb_conversion":
+        return { title: "Confirm conversion to RGB", description: "Original dimensions are kept. YUV is resampled to RGB. PNG uses 8 bits per channel for 8-bit sources and 16 for 10-bit sources. The lossless encoding is verified against the converted pixels." };
+      case "still_png_metadata_limits":
+        return { title: "Confirm PNG metadata limits", description: "Rotation, interlacing and video-specific metadata may be omitted. The exported pixels keep their original orientation and field layout." };
+      case "still_raw_metadata_limits":
+        return { title: "Confirm RAW metadata limits", description: "RAW keeps the native samples. The JSON sidecar records available color, static HDR and frame information. Dynamic metadata payloads such as Dolby Vision are omitted." };
+      case "output_unavailable":
+        return { title: "Output directory unavailable", description: "Choose an existing local directory and try again." };
+      case "export_busy":
+        return { title: "An export is active", description: "Wait for it to finish or cancel it in the task queue." };
+      case "export_interrupted":
+        return { title: "Export interrupted", description: "Check the output directory before running preflight again." };
+      case "export_commit_uncertain":
+        return { title: "Check the output files", description: "The job could not verify that every file was fully committed." };
+      case "still_verification_failed":
+        return { title: "Still-frame verification failed", description: "The decoded output differs from the reference frame." };
+      case "output_sequence_invalid":
+        return { title: "Export numbering needs recovery", description: "Keep existing output and check the application data." };
+      case "export_target_limit":
+        return { title: "Up to 500 frames per export", description: "Split longer exports into smaller batches." };
       case "export_unavailable":
         return { title: "Export unavailable", description: "This development build supports opening media, frame navigation, and preview." };
       case "directory_too_large":

@@ -594,6 +594,7 @@ export const zhCN: Dictionary = {
   },
   streamActions: {
     copy: "直接复制",
+    native_pixels: "保留原生像素",
     remux: "重新封装（不重编码）",
     lossless_encode: "无损重编码",
     lossy_encode: "有损重编码",
@@ -831,6 +832,34 @@ export const zhCN: Dictionary = {
         return { title: "后端响应超时", description: "媒体服务未在预期时间内响应，请重试。" };
       case "host_unavailable":
         return { title: "媒体服务已停止", description: "请重新启动 Frame Clipper。" };
+      case "still_checking":
+        return { title: "正在检查导出条件", description: "正在核对所选帧和输出格式。" };
+      case "still_frame_number_pending":
+        return { title: "还需确认全片帧号", description: "先为当前视频建立完整索引，再重新预检。" };
+      case "hdr_png_unavailable":
+        return { title: "此版本的 PNG 导出仅支持 SDR", description: "当前编码器无法可靠写入 HDR 母版数据。请选择原生像素和 RAW。" };
+      case "still_format_unavailable":
+        return { title: "此格式尚未开放", description: "可用组合为原生 RAW 和符合条件的 SDR PNG。" };
+      case "still_rgb_conversion":
+        return { title: "确认转换为 RGB", description: "保留原始尺寸。YUV 会重采样为 RGB。8 位源使用每通道 8 位，10 位源使用每通道 16 位 PNG。PNG 编码无损，转换后的像素可独立校验。" };
+      case "still_png_metadata_limits":
+        return { title: "确认 PNG 元数据范围", description: "旋转、交错扫描和视频专用元数据可能无法写入。当前导出不会旋转或去隔行。" };
+      case "still_raw_metadata_limits":
+        return { title: "确认 RAW 元数据范围", description: "RAW 保留原生样本。伴随 JSON 记录可读取的色彩、HDR 静态和源帧信息。Dolby Vision 等动态元数据的原始负载不保留。" };
+      case "output_unavailable":
+        return { title: "输出目录不可用", description: "选择现有的本地目录后重试。" };
+      case "export_busy":
+        return { title: "已有导出任务", description: "请等待该任务结束，或在任务队列中取消。" };
+      case "export_interrupted":
+        return { title: "导出已中断", description: "检查输出目录中的文件后重新预检。" };
+      case "export_commit_uncertain":
+        return { title: "需要检查输出文件", description: "无法确认部分文件是否已完整写入。请检查输出目录。" };
+      case "still_verification_failed":
+        return { title: "静帧校验失败", description: "文件解码结果与参考帧不一致。" };
+      case "output_sequence_invalid":
+        return { title: "导出编号需要恢复", description: "编号状态不可用。请保留现有输出并检查应用数据。" };
+      case "export_target_limit":
+        return { title: "本次最多可导出 500 帧", description: "请将较长的导出任务分批。" };
       case "export_unavailable":
         return { title: "导出暂不可用", description: "此开发版本支持打开媒体、逐帧定位和预览。" };
       case "directory_too_large":

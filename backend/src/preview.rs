@@ -93,7 +93,38 @@ pub(crate) fn read_png(reader: &mut dyn Read, dimensions: (u32, u32)) -> Result<
     {
         return Err(invalid());
     }
+    remove_unreliable_mastering_chunk(&mut bytes)?;
     Ok(bytes)
+}
+
+fn remove_unreliable_mastering_chunk(bytes: &mut Vec<u8>) -> Result<()> {
+    let mut offset = 8;
+    while let Some(header) = bytes.get(offset..offset + 8) {
+        let size = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let end = offset
+            .checked_add(12 + size)
+            .filter(|&end| end <= bytes.len())
+            .ok_or_else(|| {
+                Failure::new(
+                    "preview_output_invalid",
+                    "The PNG chunk exceeds its output.",
+                )
+            })?;
+        // FFmpeg 9.1 overlaps the mastering display primary coordinates when
+        // writing mDCV. Keep cICP and cLLI, which are encoded independently.
+        if &header[4..] == b"mDCV" {
+            bytes.drain(offset..end);
+        } else {
+            offset = end;
+        }
+    }
+    if offset != bytes.len() {
+        return Err(Failure::new(
+            "preview_output_invalid",
+            "The PNG has a truncated chunk.",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

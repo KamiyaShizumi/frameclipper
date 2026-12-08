@@ -199,7 +199,7 @@ fn check_prefix(path: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn identity(file: &File) -> Option<String> {
+pub(crate) fn identity(file: &File) -> Option<String> {
     use std::mem::MaybeUninit;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
@@ -218,14 +218,14 @@ fn identity(file: &File) -> Option<String> {
 }
 
 #[cfg(unix)]
-fn identity(file: &File) -> Option<String> {
+pub(crate) fn identity(file: &File) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata().ok()?;
     Some(format!("{}:{}", metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(any(windows, unix)))]
-fn identity(_: &File) -> Option<String> {
+pub(crate) fn identity(_: &File) -> Option<String> {
     None
 }
 

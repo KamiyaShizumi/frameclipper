@@ -38,6 +38,10 @@ export interface ExportFormState {
 }
 
 export interface ExportPanelProps {
+  live?: boolean;
+  hasCurrentPreview?: boolean;
+  checking?: boolean;
+  onCancelPreflight?: () => void;
   media: MediaSource | null;
   index: IndexPage | null;
   precision: "ms" | "us";
@@ -76,6 +80,10 @@ function resolveLiveFrame(
 }
 
 export function ExportPanel({
+  live = false,
+  hasCurrentPreview = false,
+  checking = false,
+  onCancelPreflight,
   media,
   index,
   precision,
@@ -124,7 +132,7 @@ export function ExportPanel({
     <section className="fc-card" aria-label={t.panelExportTitle}>
       <div className="fc-card__title">
         <span>{t.panelExportTitle}</span>
-        <FcSegmented
+        {!live && <FcSegmented
           ariaLabel={t.panelExportTitle}
           value={form.kind}
           options={[
@@ -132,7 +140,7 @@ export function ExportPanel({
             { value: "clip", label: t.exportPanel.modeClip },
           ]}
           onChange={(kind) => onChangeForm({ kind })}
-        />
+        />}
       </div>
 
       {form.kind === "still" ? (
@@ -177,7 +185,7 @@ export function ExportPanel({
                   onChange={(e) => onChangeForm({ singleTarget: e.target.value })}
                   placeholder={form.addressKind === "frame" ? "1" : "0.250"}
                 />
-                <FcButton size="sm" disabled={currentFrameNumber === null} onClick={onFillCurrentSingle}>
+                <FcButton size="sm" disabled={currentFrameNumber === null && !hasCurrentPreview} onClick={onFillCurrentSingle}>
                   {t.exportPanel.useCurrentFrame}
                 </FcButton>
               </div>
@@ -185,7 +193,7 @@ export function ExportPanel({
                 <div className="fc-live-hint fc-mono">
                   {t.exportPanel.mappedFrameHint(singleResolved.frame.number, formatFrameTime(singleResolved.frame))}
                 </div>
-              ) : singleResolved.errorCode ? (
+              ) : singleResolved.errorCode && !index?.on_demand ? (
                 <div className="fc-live-hint fc-live-hint--error">
                   {t.formatNotice({ code: singleResolved.errorCode, details: { indexed_through: index?.indexed_through } }).title}
                 </div>
@@ -266,7 +274,7 @@ export function ExportPanel({
               <FcSelect
                 ariaLabel={t.exportPanel.stillFormat}
                 value={form.stillFormat}
-                options={STILL_FORMATS.map((fmt) => ({
+                options={(live ? [form.stillMode === "native_pixels" ? "raw" : "png"] as const : STILL_FORMATS).map((fmt) => ({
                   value: fmt,
                   label: t.stillFormats[fmt],
                 }))}
@@ -501,12 +509,13 @@ export function ExportPanel({
           variant="aqua"
           size="md"
           icon={<PlayCircle size={15} />}
-          disabled={!media}
+          disabled={!media || checking}
           onClick={onRunPreflight}
         >
-          <span>{t.exportPanel.runPreflight}</span>
+          <span>{checking ? t.formatNotice({ code: "still_checking", details: {} }).title : t.exportPanel.runPreflight}</span>
           <kbd className="fc-kbd">Ctrl+E</kbd>
         </FcButton>
+        {checking && <FcButton onClick={onCancelPreflight}>{t.cancel}</FcButton>}
       </div>
 
       {planStale && (

@@ -136,6 +136,88 @@ def verify_on_demand(service, fixture, work):
                 eof_match=True, superseded=True, modes_switch=True, cache_cleared=True)
 
 
+def verify_export(service, fixture, work, tools, env):
+    output = work / "still-exports"
+    output.mkdir()
+    collision = output / f"{fixture.name}.1.1.png"
+    collision.write_bytes(b"existing output")
+    source = service.call("openMedia", path=str(fixture))
+    common = dict(source=source["source"], stream_index=0, kind="still", validation="deep",
+                  output_directory=str(output), targets=[dict(kind="frame", number=1)])
+    def get_plan(mode, format, **changes):
+        return service.call("planExport", **{**common, "mode": mode, "format": format, **changes})
+    def start(plan, ids=None, error=None):
+        return service.call("startExport", error=error, plan_id=plan["plan_id"], revision=plan["revision"],
+                            accepted_confirmation_ids=ids if ids is not None else
+                            [item["confirmation_id"] for item in plan["confirmations"]])
+    def wait_for(task, phase):
+        deadline = perf_counter() + 25
+        while task["phase"] not in ["succeeded", "failed", "cancelled"] and perf_counter() < deadline:
+            task = service.call("getTask", task_id=task["task_id"])
+            sleep(0.05)
+        assert task["phase"] == phase, task
+        return task
+    plan = get_plan("lossless_image", "png")
+    assert plan["status"] == "needs_confirmation" and plan["frames"] == [1]
+    start(plan, [], error="confirmation_required")
+    task = wait_for(start(plan), "succeeded")
+    png, = map(Path, task["result"]["output_paths"])
+    assert task["result"]["global_numbers"] == ["2"]
+    assert png.name == f"{fixture.name}.1.2.png" and collision.read_bytes() == b"existing output"
+
+    def decode(path, fmt, vf=None):
+        args = [tools / "ffmpeg.exe", "-v", "error", "-xerror", "-threads", "1", "-i", path]
+        if vf:
+            args += ["-vf", vf]
+        args += ["-map", "0:v:0", "-frames:v", "1", "-pix_fmt", fmt, "-c:v", "rawvideo",
+                 "-threads:v", "1", "-f", "rawvideo", "pipe:1"]
+        return subprocess.run(args, check=True, cwd=work, env=env, capture_output=True, timeout=15).stdout
+    assert decode(png, "rgb24") == decode(fixture, "rgb24", "scale=iw:ih")
+
+    hdr = work / "ten-bit-hdr.mkv"
+    subprocess.run([tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=96x64:rate=8:duration=4,format=yuv420p10le,"
+                    "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
+                    "-c:v", "ffv1", "-threads:v", "1",
+                    "-color_primaries", "bt2020", "-colorspace", "bt2020nc", "-color_trc", "smpte2084", hdr],
+                   check=True, cwd=work, env=env, timeout=15)
+    source = service.call("openMedia", path=str(hdr))
+    common.update(source=source["source"])
+    service.call("planExport", error="hdr_png_unavailable", **common, mode="lossless_image", format="png")
+    service.call("planExport", error="still_format_unavailable", **common, mode="lossless_image", format="jxl")
+    conflict_sidecar = output / f"{hdr.name}.1.3.raw.json"
+    conflict_sidecar.write_bytes(b"existing sidecar")
+    task = wait_for(start(get_plan("native_pixels", "raw")), "succeeded")
+    raw, metadata = map(Path, task["result"]["output_paths"])
+    info = json.loads(metadata.read_text(encoding="utf-8"))
+    assert task["result"]["global_numbers"] == ["4"] and conflict_sidecar.read_bytes() == b"existing sidecar"
+    assert not (output / f"{hdr.name}.1.3.raw").exists()
+    assert info["layout"]["sample_bits"] == 10 and info["stream_properties"]["color_transfer"] == "smpte2084"
+    assert info["sha256"] == file_hash(raw) and raw.read_bytes() == decode(hdr, "yuv420p10le")
+    many = [dict(kind="frame", number=number) for number in range(1, 9)]
+    pending = start(get_plan("native_pixels", "raw", targets=many))
+    service.call("cancelTask", task_id=pending["task_id"])
+    cancelled = wait_for(pending, "cancelled")
+    assert cancelled["progress"]["completed"] < len(many)
+    retry = service.call("retryTask", task_id=cancelled["task_id"])
+    assert retry["plan_id"] != pending["plan_id"] and retry["status"] == "needs_confirmation"
+    sdr = work / "ten-bit-sdr.mkv"
+    subprocess.run([tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=96x64:rate=8:duration=1,format=yuv420p10le,"
+                    "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+                    "-c:v", "ffv1", "-threads:v", "1", sdr],
+                   check=True, cwd=work, env=env, timeout=15)
+    common.update(source=service.call("openMedia", path=str(sdr))["source"])
+    task = wait_for(start(get_plan("lossless_image", "png", targets=[dict(kind="time", text="0")])), "succeeded")
+    png16, = map(Path, task["result"]["output_paths"])
+    assert png16.read_bytes()[24:26] == bytes([16, 2])
+    assert decode(png16, "rgb48be") == decode(sdr, "rgb48be", "scale=iw:ih")
+    assert all(not filename.name.endswith(".next") for filename in output.iterdir())
+    return dict(png_matches_reference=True, raw_10bit_matches_reference=True, hdr_png_blocked=True,
+                approval_required=True, collision_safe=True, cancelled=True, retry_replans=True,
+                png_16bit_matches_reference=True)
+
+
 def verify(package, work):
     temp = work / "temp"
     temp.mkdir()
@@ -210,7 +292,8 @@ def verify(package, work):
                     index_progress=True, progressive_preview=True,
                     rejects_stale_source=True, cancelled=True, recovered_preview_frame=6,
                     rejects_external_source_change=True, source_unchanged=True,
-                    on_demand=verify_on_demand(service, vfr, work))
+                    on_demand=verify_on_demand(service, vfr, work),
+                    still_exports=verify_export(service, fixture, work, tools, env))
     finally:
         process.stdin.close()
         try:

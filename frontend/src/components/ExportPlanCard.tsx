@@ -133,6 +133,15 @@ export function ExportPlanCard({
         </div>
       )}
 
+      {plan.request.kind === "still" && plan.frames.length > 0 && (
+        <div>
+          <div className="fc-field__label">{t.planCard.framesCount}</div>
+          <div className="fc-mono" style={{ maxHeight: 72, overflowY: "auto", overflowWrap: "anywhere" }}>
+            {plan.frames.map((frame) => `#${frame}`).join(", ")}
+          </div>
+        </div>
+      )}
+
       {plan.streams.length > 0 && (
         <div>
           <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>{t.planCard.streamPlan}</div>

@@ -188,6 +188,9 @@ def verify_build(package, record_dir):
     temp = package / "temp"
     temp.mkdir()
     fixture = temp / "媒体 验证.mkv"
+    output = temp / "export-verification"
+    output.mkdir()
+    (output / "export verification directory ready").touch()
     shutil.copy2(HERE / "verify.js", temp / "verify.js")
     env = dict(os.environ, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
     run([package / "bin/ffmpeg.exe", "-nostdin", "-v", "error", "-xerror", "-f", "lavfi", "-i",
@@ -209,6 +212,11 @@ def verify_build(package, record_dir):
                          "runtime_under_package": (package / "runtime/EBWebView").is_dir(),
                          "verification_script_sha256": digest(HERE / "verify.js"),
                          "stderr": result.stderr.decode("utf-8", "replace")})
+        exported = Path(evidence.get("export_path", ""))
+        if not exported.is_file() or exported.resolve().parent != output.resolve():
+            evidence["ok"] = False
+        else:
+            evidence["export_sha256"] = digest(exported)
         results[window] = evidence
         write_json(record_dir / "verification.json", results)
         print(json.dumps(evidence, ensure_ascii=True), flush=True)
@@ -251,14 +259,16 @@ def retire_clean_package(previous):
     print(f"retired_clean_package={old}", flush=True)
 
 
-def accept_candidate(version, package, staging, manifest, *, keep_previous=False):
+def accept_candidate(version, package, staging, manifest, *, keep_previous=False, leave_latest=False):
     if package_files(package) != manifest["files_sha256"]:
         raise RuntimeError("The candidate package no longer matches its build manifest.")
     verify_build(package, staging)
-    run([sys.executable, HERE / "verify_worker.py", package, staging], timeout=100)
+    run([sys.executable, HERE / "verify_worker.py", package, staging], timeout=150)
     if package_files(package) != manifest["files_sha256"]:
         raise RuntimeError("Application files changed during verification.")
     write_json(staging / "manifest.json", {**manifest, "verified": True})
+    if leave_latest:
+        return
     latest = BUILDS / "latest.json"
     previous = json.loads(latest.read_text(encoding="utf-8")) if latest.exists() else None
     marker = BUILDS / "latest.next"
@@ -277,9 +287,10 @@ def main():
     action.add_argument("--compile-only", action="store_true", help="Build the candidate without updating the latest verified build.")
     action.add_argument("--verify-candidate", metavar="VERSION", help="Verify a compiled candidate using a normal Windows desktop session.")
     parser.add_argument("--keep-previous", action="store_true", help="Keep the previous verified package for migration rollback.")
+    parser.add_argument("--leave-latest", action="store_true", help="Verify the candidate without changing the current local build marker.")
     args = parser.parse_args()
-    if args.compile_only and args.keep_previous:
-        parser.error("--keep-previous applies during verification.")
+    if args.compile_only and (args.keep_previous or args.leave_latest):
+        parser.error("--keep-previous and --leave-latest apply during verification.")
     BUILDS.mkdir(parents=True, exist_ok=True)
     with (BUILDS / "builder.lock").open("a+b") as lock:
         lock.seek(0)
@@ -297,7 +308,8 @@ def main():
                 raise RuntimeError("The verification script changed since this candidate was built.")
             if digest(HERE / "verify_worker.py") != manifest["source_sha256"]["desktop/windows/verify_worker.py"]:
                 raise RuntimeError("The media verification script changed since this candidate was built.")
-            accept_candidate(version, package, staging, manifest, keep_previous=args.keep_previous)
+            accept_candidate(version, package, staging, manifest,
+                             keep_previous=args.keep_previous, leave_latest=args.leave_latest)
             print(f"built={package}", flush=True)
             return
         staging.mkdir()
@@ -310,7 +322,8 @@ def main():
         manifest = {**info, **inputs, "files_sha256": package_files(package), "verified": False}
         write_json(staging / "manifest.json", manifest)
         if not args.compile_only:
-            accept_candidate(version, package, staging, manifest, keep_previous=args.keep_previous)
+            accept_candidate(version, package, staging, manifest,
+                             keep_previous=args.keep_previous, leave_latest=args.leave_latest)
         print(f"built={package}", flush=True)
 
 

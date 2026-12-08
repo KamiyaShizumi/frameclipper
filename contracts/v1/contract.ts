@@ -116,7 +116,7 @@ export interface Notice {
   details: Record<string, unknown>;
 }
 
-export type StreamAction = "copy" | "remux" | "lossless_encode" | "lossy_encode" | "retime" | "separate" | "exclude" | "unsupported";
+export type StreamAction = "copy" | "remux" | "lossless_encode" | "native_pixels" | "lossy_encode" | "retime" | "separate" | "exclude" | "unsupported";
 export type StreamPlan = { stream_index: number; action: StreamAction };
 
 export interface ExportPlan {
@@ -156,6 +156,7 @@ export interface TaskSnapshot {
   sequence: number;
   phase: TaskPhase;
   cancellable: boolean;
+  retryable?: boolean;
   progress: { completed: number; total: number | null; unit: "frames" | "items" } | null;
   speed: number | null;
   eta_seconds: number | null;

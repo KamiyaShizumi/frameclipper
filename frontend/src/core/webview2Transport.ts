@@ -72,6 +72,7 @@ export type WebView2RpcMethod =
   | "planExport"
   | "startExport"
   | "getTask"
+  | "listTasks"
   | "cancelTask"
   | "retryTask"
   | "getSettings"
@@ -499,14 +500,17 @@ export function createWebView2Transport(
     cancelPreview(request: CancelPreviewRequest): void {
       postCancelPreview(request);
     },
-    planExport(request: ExportRequest): Promise<ExportPlan> {
-      return postRpcRequest("planExport", request, defaultRpcTimeoutMs) as Promise<ExportPlan>;
+    planExport(request: ExportRequest, options?: MediaOperationOptions): Promise<ExportPlan> {
+      return postRpcRequest("planExport", request, mediaScanIdleTimeoutMs, options) as Promise<ExportPlan>;
     },
     startExport(approval: ExportApproval): Promise<TaskSnapshot> {
       return postRpcRequest("startExport", approval, defaultRpcTimeoutMs) as Promise<TaskSnapshot>;
     },
     getTask(task_id: string): Promise<TaskSnapshot> {
       return postRpcRequest("getTask", { task_id }, defaultRpcTimeoutMs) as Promise<TaskSnapshot>;
+    },
+    listTasks(): Promise<TaskSnapshot[]> {
+      return postRpcRequest("listTasks", {}, defaultRpcTimeoutMs) as Promise<TaskSnapshot[]>;
     },
     cancelTask(task_id: string): Promise<TaskSnapshot> {
       return postRpcRequest("cancelTask", { task_id }, defaultRpcTimeoutMs) as Promise<TaskSnapshot>;

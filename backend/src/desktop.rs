@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::demand::{Address, DemandContext, DemandState, unconfirmed};
+use crate::desktop_export::{Approval, Exports, Prepared};
 use crate::desktop_index::ProgressiveIndex;
+use crate::export_files;
 use crate::index_cache::{CACHE_BYTES, IndexCache};
+use crate::media::PreviewPosition;
 use crate::source::{FingerprintScope, local_path, runtime_temp};
+use crate::still::{Format, Target};
 use crate::{Cancellation, Failure, FrameIndex, MediaSource, PreviewQuality, Result, Tools};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -84,6 +88,7 @@ struct Session {
     revision: u64,
     root: PathBuf,
     settings: Settings,
+    exports: Exports,
 }
 
 struct BinaryPreview {
@@ -380,11 +385,28 @@ impl Session {
                     "license":"GPL-3.0-or-later","version":info["version"],"compiled_iso_week":info["compiled_iso_week"],
                     "tool_version":info["tool_version"]})
             }
-            "planExport" | "startExport" | "getTask" | "cancelTask" | "retryTask" => {
-                return Err(Failure::new(
-                    "export_unavailable",
-                    "Export is unavailable in this development build.",
-                ));
+            "planExport" => self.prepare_export(payload, &request.rpc_id, cancel)?,
+            "startExport" => {
+                let reference = self
+                    .source
+                    .as_ref()
+                    .map(|(reference, _)| json!(reference))
+                    .ok_or_else(invalid)?;
+                self.exports
+                    .start(typed::<Approval>(payload)?, &reference, self.tools.clone())?
+            }
+            "getTask" => self
+                .exports
+                .task(payload["task_id"].as_str().ok_or_else(invalid)?)?,
+            "listTasks" => json!(self.exports.recent()?),
+            "cancelTask" => self
+                .exports
+                .cancel(payload["task_id"].as_str().ok_or_else(invalid)?)?,
+            "retryTask" => {
+                let previous = self
+                    .exports
+                    .retry(payload["task_id"].as_str().ok_or_else(invalid)?)?;
+                self.prepare_export(&previous, &request.rpc_id, cancel)?
             }
             _ => return Err(invalid()),
         };
@@ -582,6 +604,185 @@ impl Session {
         )
     }
 
+    fn prepare_export(
+        &mut self,
+        payload: &Value,
+        rpc_id: &str,
+        cancel: &Cancellation,
+    ) -> Result<Value> {
+        if payload["kind"] != "still" {
+            return Err(Failure::new(
+                "export_unavailable",
+                "Video clip export is not available in this build.",
+            ));
+        }
+        let format = typed::<Format>(&payload["format"]).map_err(|_| {
+            Failure::new(
+                "still_format_unavailable",
+                "This format has no verified export implementation.",
+            )
+        })?;
+        let mode = if format == Format::Raw {
+            "native_pixels"
+        } else {
+            "lossless_image"
+        };
+        if payload["mode"] != mode
+            || !matches!(payload["validation"].as_str(), Some("default" | "deep"))
+        {
+            return Err(invalid());
+        }
+        let reference = typed::<SourceRef>(&payload["source"])?;
+        let stream = typed::<u32>(&payload["stream_index"])?;
+        let source = Arc::clone(self.media_for(&reference)?);
+        let video = Tools::video_stream(&source, stream)?;
+        if format == Format::Png && crate::still::hdr(&video.details) {
+            return Err(Failure::new(
+                "hdr_png_unavailable",
+                "Use native RAW for HDR in this build.",
+            ));
+        }
+        let path = payload["output_directory"]
+            .as_str()
+            .or(self.settings.output_directory.as_deref())
+            .ok_or_else(|| {
+                Failure::new(
+                    "output_directory_required",
+                    "Select an output directory before preflight.",
+                )
+            })?;
+        let directory = export_files::output_directory(Path::new(path))?;
+        let source_name = source
+            .identity
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(invalid)?
+            .to_owned();
+        if source_name.encode_utf16().count() > 210 {
+            return Err(Failure::new(
+                "output_name_too_long",
+                "The source name leaves no room for the required output suffix.",
+            ));
+        }
+        let addresses = typed::<Vec<Address>>(&payload["targets"])?;
+        if addresses.is_empty() || addresses.len() > 500 {
+            return Err(Failure::new(
+                "export_target_limit",
+                "Enter between 1 and 500 still-frame targets.",
+            ));
+        }
+        let progress = |frames| {
+            let _ = send_progress(rpc_id, "indexing", frames, None);
+        };
+        let context = DemandContext {
+            cache: &self.index_cache,
+            tools: &self.tools,
+            source: &source,
+            stream,
+            cancellation: cancel,
+            progress: &progress,
+        };
+        let lookup = |index: &FrameIndex, address: &Address| -> Option<Target> {
+            if index.stream_index != stream {
+                return None;
+            }
+            let frame = match address {
+                Address::Frame { number } => index.frame_for_decode(*number).ok()?,
+                Address::Time { text } if index.complete => {
+                    let number = index.frame_at_time(text, false).ok()?.number;
+                    index.frame_for_decode(number).ok()?
+                }
+                _ => return None,
+            };
+            let mut position = PreviewPosition::Ordinal;
+            if frame.number > 120
+                && let (Some(pts), Some(base)) = (frame.pts, index.time_base)
+                && frame.presentation_tick == Some(pts)
+                && index
+                    .frames()
+                    .iter()
+                    .filter(|entry| entry.pts == Some(pts))
+                    .count()
+                    == 1
+                && let Ok(micros) = i64::try_from(
+                    (i128::from(pts) * i128::from(base.numerator) * 1_000_000)
+                        .div_euclid(i128::from(base.denominator)),
+                )
+            {
+                position = PreviewPosition::Timestamp {
+                    start_us: Some(micros.saturating_sub(4_000_000)).filter(|&time| time > 0),
+                    time_base: base,
+                    pts,
+                };
+            }
+            Some(Target {
+                frame: frame.clone(),
+                position,
+            })
+        };
+        let mut numbers = HashSet::new();
+        let mut targets = Vec::with_capacity(addresses.len());
+        for address in addresses {
+            cancel.check()?;
+            if !matches!(address, Address::Frame { .. } | Address::Time { .. }) {
+                return Err(invalid());
+            }
+            let ready = self
+                .index
+                .as_ref()
+                .and_then(|index| lookup(index, &address))
+                .or_else(|| {
+                    let progressive = self
+                        .progressive_index
+                        .as_ref()
+                        .filter(|job| job.stream == stream)?;
+                    let state = progressive.state.lock().unwrap();
+                    state
+                        .ready
+                        .as_ref()
+                        .and_then(|index| lookup(index, &address))
+                });
+            let target = if let Some(target) = ready {
+                target
+            } else {
+                let selection = self.demand.locate(&context, address, false)?;
+                let Some(number) = selection.absolute() else {
+                    return Err(Failure::new(
+                        "still_frame_number_pending",
+                        "Build the full index to verify the number required for this output filename.",
+                    ));
+                };
+                let mut frame = selection.frame()?;
+                frame.number = number;
+                Target {
+                    frame,
+                    position: selection.render_position()?,
+                }
+            };
+            format.validate(video, &target.frame)?;
+            if numbers.insert(target.frame.number) || payload["allow_duplicates"] == true {
+                targets.push(target);
+            }
+        }
+        source.identity.recheck(cancel)?;
+        let confirmations = if format == Format::Png {
+            vec!["still_rgb_conversion", "still_png_metadata_limits"]
+        } else {
+            vec!["still_raw_metadata_limits"]
+        };
+        Ok(self.exports.prepare(Prepared {
+            payload: payload.clone(),
+            source,
+            stream,
+            format,
+            targets,
+            directory,
+            source_name,
+            confirmations,
+        }))
+    }
+
     fn index_for(
         &mut self,
         reference: &SourceRef,
@@ -731,6 +932,7 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
     let mut session = Session {
         tools,
         index_cache: IndexCache::new(&root),
+        exports: Exports::new(&root),
         root,
         settings,
         source: None,
@@ -751,7 +953,10 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
                 break;
             }
             let reply = session.handle(&request, &cancel);
-            if matches!(request.method.as_str(), "openMedia" | "getIndex") {
+            if matches!(
+                request.method.as_str(),
+                "openMedia" | "getIndex" | "planExport" | "retryTask"
+            ) {
                 worker_operations.lock().unwrap().remove(&request.rpc_id);
             }
             if send(&request.rpc_id, reply).is_err() {
@@ -821,7 +1026,7 @@ pub fn run_desktop(tool_directory: &Path) -> Result<()> {
                     }
                     token
                 }
-                "openMedia" | "getIndex" => {
+                "openMedia" | "getIndex" | "planExport" | "retryTask" => {
                     if request.method == "openMedia"
                         && let Some((_, old)) = active.lock().unwrap().take()
                     {

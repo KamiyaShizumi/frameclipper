@@ -55,7 +55,7 @@ export function TaskQueuePanel({
           {tasks.map((record) => {
             const snap = record.snapshot;
             const isTerminal = ["succeeded", "failed", "cancelled", "interrupted"].includes(snap.phase);
-            const canRetry = ["failed", "cancelled", "interrupted"].includes(snap.phase);
+            const canRetry = snap.retryable !== false && ["failed", "cancelled", "interrupted"].includes(snap.phase);
             const prog = snap.progress;
             const pct =
               prog && prog.total !== null && prog.total > 0
@@ -88,7 +88,7 @@ export function TaskQueuePanel({
                       className="fc-progress"
                       role="progressbar"
                       aria-valuemin={0}
-                      aria-valuemax={prog?.total ?? undefined}
+                      aria-valuemax={pct === null ? undefined : 100}
                       aria-valuenow={pct ?? undefined}
                       aria-label={t.taskPhases[snap.phase]}
                     >

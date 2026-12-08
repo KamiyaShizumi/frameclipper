@@ -3,6 +3,7 @@
 export * from "@contract";
 import type {
   ExportPlan,
+  ExportRequest,
   FrameAddress,
   FrontendTransport,
   IndexPage,
@@ -91,6 +92,8 @@ export interface CancelPreviewRequest {
 }
 
 export interface DesktopFrontendTransport extends FrontendTransport {
+  planExport(request: ExportRequest, options?: MediaOperationOptions): Promise<ExportPlan>;
+  listTasks?(): Promise<TaskSnapshot[]>;
   openMedia(path: string, options?: MediaOperationOptions): Promise<MediaSource>;
   getIndex(request: SourceStream & { first: number; limit: number }, options?: MediaOperationOptions): Promise<IndexPage>;
   cancelPreview?(request: CancelPreviewRequest): void;

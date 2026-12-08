@@ -648,35 +648,7 @@ impl Tools {
             }
         };
         let mut arguments = frame_input_args(source, stream_index, Some(MAX_INPUT_PIXELS), threads);
-        let mut filter = match position {
-            PreviewPosition::Ordinal => format!("select=eq(n\\,{})", number - 1),
-            PreviewPosition::Timestamp {
-                start_us,
-                time_base,
-                pts,
-            } => {
-                if pts.unsigned_abs() > (1 << 53) {
-                    return Err(Failure::new(
-                        "index_seek_unconfirmed",
-                        "The timestamp cannot be represented by the preview filter.",
-                    ));
-                }
-                let input = arguments
-                    .iter()
-                    .position(|argument| argument == "-i")
-                    .unwrap();
-                let mut seek = args(&["-copyts"]);
-                if let Some(start) = start_us {
-                    seek.extend(args(&["-seek_timestamp", "1", "-noaccurate_seek", "-ss"]));
-                    seek.push(display_micros(start).into());
-                }
-                arguments.splice(input..input, seek);
-                format!(
-                    "settb={}/{},select=eq(pts\\,{pts})",
-                    time_base.numerator, time_base.denominator
-                )
-            }
-        };
+        let mut filter = frame_filter(&mut arguments, position, number)?;
         if input != output {
             filter.push_str(&format!(",scale={width}:{height}"));
         }
@@ -723,6 +695,190 @@ impl Tools {
             })
         })();
         result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub(crate) fn still_output(
+        &self,
+        source: &MediaSource,
+        stream: u32,
+        target: &crate::still::Target,
+        format: &str,
+        muxer: &str,
+        cancel: &Cancellation,
+    ) -> Result<Vec<u8>> {
+        let video = Self::video_stream(source, stream)?;
+        let guard = guard_source_read(&source.identity.path);
+        source.identity.recheck(cancel)?;
+        let mut arguments = frame_input_args(
+            source,
+            stream,
+            Some(MAX_RAW_PIXELS),
+            index_threads(video, true),
+        );
+        let mut filter = frame_filter(&mut arguments, target.position, target.frame.number)?;
+        let rgb = format.starts_with("rgb");
+        if rgb {
+            filter.push_str(",scale=iw:ih,format=");
+            filter.push_str(format);
+        }
+        arguments.extend(args(&[
+            "-vf",
+            &filter,
+            "-frames:v",
+            "1",
+            "-fps_mode",
+            "passthrough",
+            "-threads:v",
+            "1",
+        ]));
+        let codec = if muxer == "image2pipe" {
+            "png"
+        } else {
+            "rawvideo"
+        };
+        arguments.extend(args(&["-c:v", codec, "-pix_fmt"]));
+        arguments.push(format!("+{format}").into());
+        arguments.extend(args(&["-f", muxer]));
+        if muxer == "framehash" {
+            arguments.extend(args(&["-hash", "sha256"]));
+        }
+        arguments.push("pipe:1".into());
+        let mut commands = Vec::new();
+        let result = (|| {
+            let bytes = run(
+                &self.ffmpeg,
+                &self.temp,
+                &arguments,
+                cancel,
+                RunLimit::Deadline(PROBE_TIMEOUT),
+                |reader| {
+                    let mut bytes = Vec::new();
+                    reader.take(112 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+                    if bytes.is_empty() || bytes.len() > 112 * 1024 * 1024 {
+                        return Err(Failure::new(
+                            "still_output_invalid",
+                            "The decoder output is empty or exceeds the byte limit.",
+                        ));
+                    }
+                    Ok(bytes)
+                },
+                &mut commands,
+            )?;
+            check_diagnostics(&commands)?;
+            source.identity.finish_read(guard, cancel)?;
+            Ok(bytes)
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub(crate) fn verify_png_file(
+        &self,
+        path: &Path,
+        format: &str,
+        cancel: &Cancellation,
+    ) -> Result<(u64, String)> {
+        let mut arguments = args(&[
+            "-v",
+            "error",
+            "-nostdin",
+            "-xerror",
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            "png_pipe",
+            "-threads",
+            "1",
+            "-i",
+        ]);
+        arguments.push(path.as_os_str().to_owned());
+        arguments.extend(args(&[
+            "-frames:v",
+            "1",
+            "-c:v",
+            "rawvideo",
+            "-threads:v",
+            "1",
+            "-pix_fmt",
+        ]));
+        arguments.push(format!("+{format}").into());
+        arguments.extend(args(&["-f", "framehash", "-hash", "sha256", "pipe:1"]));
+        let mut commands = Vec::new();
+        let result = (|| {
+            let text = self.execute_text(&self.ffmpeg, &arguments, cancel, &mut commands)?;
+            check_diagnostics(&commands)?;
+            parse_hash(&text)
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub(crate) fn still_metadata(
+        &self,
+        source: &MediaSource,
+        stream: u32,
+        frame: &Frame,
+        base: TimeBase,
+        cancel: &Cancellation,
+    ) -> Result<Value> {
+        let pts = frame.pts.ok_or_else(|| {
+            Failure::new("still_metadata_unavailable", "The frame has no source PTS.")
+        })?;
+        let micros = i64::try_from(
+            (i128::from(pts) * i128::from(base.numerator) * 1_000_000)
+                .div_euclid(i128::from(base.denominator)),
+        )
+        .map_err(|_| {
+            Failure::new(
+                "still_metadata_unavailable",
+                "The timestamp is outside the probe range.",
+            )
+        })?;
+        let start = micros.saturating_sub(500_000);
+        let end = micros.saturating_add(500_000);
+        let interval = if start > 0 {
+            format!("{}%{}", display_micros(start), display_micros(end))
+        } else {
+            format!("%{}", display_micros(end))
+        };
+        let mut arguments = input_args();
+        arguments.extend(args(&["-select_streams", &stream.to_string(), "-read_intervals", &interval,
+            "-show_frames", "-show_entries", concat!(
+                "frame=pts,color_range,color_space,color_primaries,color_transfer,chroma_location,",
+                "interlaced_frame,top_field_first,sample_aspect_ratio:",
+                "frame_side_data=side_data_type,red_x,red_y,green_x,green_y,blue_x,blue_y,",
+                "white_point_x,white_point_y,min_luminance,max_luminance,max_content,max_average,rotation:",
+                "frame_side_data_components=:frame_side_data_component=:frame_side_data_pieces=:frame_side_data_piece="
+            ), "-of", "json", "-i"]));
+        arguments.push(source.identity.path.as_os_str().to_owned());
+        let mut commands = Vec::new();
+        let guard = guard_source_read(&source.identity.path);
+        source.identity.recheck(cancel)?;
+        let text = self.execute_text(&self.ffprobe, &arguments, cancel, &mut commands)?;
+        check_diagnostics(&commands)?;
+        source.identity.finish_read(guard, cancel)?;
+        let report: Value = serde_json::from_str(&text).map_err(std::io::Error::other)?;
+        let mut matches = report["frames"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["pts"].as_i64() == Some(pts));
+        let mut found = matches
+            .next()
+            .filter(|_| matches.next().is_none())
+            .cloned()
+            .ok_or_else(|| {
+                Failure::new(
+                    "still_metadata_unavailable",
+                    "The metadata probe did not identify a unique frame.",
+                )
+            })?;
+        if let Some(list) = found["side_data_list"].as_array_mut() {
+            for item in list {
+                if let Some(item) = item.as_object_mut() {
+                    item.retain(|key, _| key != "components");
+                }
+            }
+        }
+        Ok(found)
     }
 
     fn execute_text(
@@ -774,6 +930,38 @@ fn native_frame_args(
     ]));
     arguments.push(format!("+{pixel_format}").into());
     arguments
+}
+
+fn frame_filter(
+    arguments: &mut Vec<OsString>,
+    position: PreviewPosition,
+    number: usize,
+) -> Result<String> {
+    let PreviewPosition::Timestamp {
+        start_us,
+        time_base,
+        pts,
+    } = position
+    else {
+        return Ok(format!("select=eq(n\\,{})", number - 1));
+    };
+    if pts.unsigned_abs() > (1 << 53) {
+        return Err(Failure::new(
+            "index_seek_unconfirmed",
+            "The timestamp exceeds the filter precision.",
+        ));
+    }
+    let input = arguments.iter().position(|item| item == "-i").unwrap();
+    let mut seek = args(&["-copyts"]);
+    if let Some(start) = start_us {
+        seek.extend(args(&["-seek_timestamp", "1", "-noaccurate_seek", "-ss"]));
+        seek.push(display_micros(start).into());
+    }
+    arguments.splice(input..input, seek);
+    Ok(format!(
+        "settb={}/{},select=eq(pts\\,{pts})",
+        time_base.numerator, time_base.denominator
+    ))
 }
 
 fn frame_input_args(
@@ -921,7 +1109,7 @@ fn describe_stream(details: Value) -> Result<Stream> {
     })
 }
 
-fn parse_hash(report: &str) -> Result<(u64, String)> {
+pub(crate) fn parse_hash(report: &str) -> Result<(u64, String)> {
     let invalid = || {
         Failure::new(
             "frame_hash_invalid",
