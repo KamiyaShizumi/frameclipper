@@ -39,7 +39,7 @@ import type {
   TaskRecord,
 } from "./core/contract.ts";
 import { DEFAULT_INDEX_PAGE_SIZE, isFrameLoadedInPage, pageStartForFrame } from "./core/indexStore.ts";
-import { GEAR_SHORTCUT_MAP, PREVIEW_SHORTCUTS, isEditableOrComposing, matchShortcutAction, resolveShortcuts } from "./core/shortcuts.ts";
+import { GEAR_SHORTCUT_MAP, isEditableOrComposing, matchShortcutAction, resolveShortcuts } from "./core/shortcuts.ts";
 import {
   defaultPreviewHandleResolver,
   mergeTaskSnapshot,
@@ -803,7 +803,7 @@ export function App({
         cancelMediaOperation();
         return;
       }
-      const action = matchShortcutAction(event, bindings, transport.mode === "live" ? PREVIEW_SHORTCUTS : undefined);
+      const action = matchShortcutAction(event, bindings);
       if (!action) return;
       if (mediaOperationRef.current && action !== "open_file") return;
       event.preventDefault();
@@ -837,6 +837,7 @@ export function App({
           break;
         case "mark_in":
           if (currentFrameNumber !== null) {
+            preflightOperation.current?.abort();
             setForm((prev) => ({
               ...prev,
               kind: "clip",
@@ -849,6 +850,7 @@ export function App({
           break;
         case "mark_out":
           if (currentFrameNumber !== null) {
+            preflightOperation.current?.abort();
             setForm((prev) => ({
               ...prev,
               kind: "clip",
@@ -1074,7 +1076,7 @@ export function App({
             <TransportDeck
               index={indexPage}
               currentFrame={preview?.frame ?? null}
-              showExportMarkers={isMock}
+              showExportMarkers
               stepGear={stepGear}
               onSelectGear={setStepGear}
               precision={settings.precision}
@@ -1086,6 +1088,7 @@ export function App({
               onJumpLast={() => void handleJumpLast()}
               onMarkIn={() => {
                 if (currentFrameNumber === null) return;
+                preflightOperation.current?.abort();
                 setForm((prev) => ({
                   ...prev,
                   kind: "clip",
@@ -1097,6 +1100,7 @@ export function App({
               }}
               onMarkOut={() => {
                 if (currentFrameNumber === null) return;
+                preflightOperation.current?.abort();
                 setForm((prev) => ({
                   ...prev,
                   kind: "clip",

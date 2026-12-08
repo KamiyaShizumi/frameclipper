@@ -132,7 +132,7 @@ export function ExportPanel({
     <section className="fc-card" aria-label={t.panelExportTitle}>
       <div className="fc-card__title">
         <span>{t.panelExportTitle}</span>
-        {!live && <FcSegmented
+        <FcSegmented
           ariaLabel={t.panelExportTitle}
           value={form.kind}
           options={[
@@ -140,7 +140,7 @@ export function ExportPanel({
             { value: "clip", label: t.exportPanel.modeClip },
           ]}
           onChange={(kind) => onChangeForm({ kind })}
-        />}
+        />
       </div>
 
       {form.kind === "still" ? (

@@ -5,7 +5,6 @@ import { FolderOpen, RotateCcw, Trash2 } from "lucide-react";
 import type { IndexCacheUsage, IndexMode, Locale, Settings, ShortcutActionId } from "../core/contract.ts";
 import {
   DEFAULT_SHORTCUTS,
-  PREVIEW_SHORTCUTS,
   SHORTCUT_ORDER,
   detectShortcutConflicts,
   eventToCombo,
@@ -92,7 +91,7 @@ export function SettingsDialog({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [recordingAction]);
 
-  const actions = showFixtureSettings ? SHORTCUT_ORDER : PREVIEW_SHORTCUTS;
+  const actions = SHORTCUT_ORDER;
   const conflicts = detectShortcutConflicts(shortcuts, actions);
   const hasConflicts = Object.keys(conflicts).length > 0;
 

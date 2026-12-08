@@ -123,6 +123,17 @@ void (async () => {
     button(document.querySelector('[role="dialog"]'), "Select This Directory").click();
     const destination = await waitFor(() => right.querySelector('input[readonly]')?.value, "export destination");
     if (destination.toLowerCase() !== output.toLowerCase()) throw new Error("The output directory was not selected");
+    const clipTab = await waitFor(() => button(right, "Video Clip"), "the video clip tab");
+    clipTab.click();
+    const clipEnd = await waitFor(() => right.querySelector('input[aria-label="End"]'), "the clip end field");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(clipEnd, "2");
+    clipEnd.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+    button(right, "Run Preflight").click();
+    await waitFor(() => right.innerText.includes("This video cannot be copied as a clip"), "ineligible clip feedback");
+    if (button(right, "Start Export")) throw new Error("The ineligible clip exposed a start button");
+    button(right, "Still Image").click();
+    await waitFor(() => !right.querySelector('input[aria-label="End"]'), "still-image controls restored");
     let task;
     chrome.webview.addEventListener("message", ({ data }) => {
       if (data?.kind === "rpc_response" && data.ok && data.result?.task_id) task = data.result;
@@ -145,7 +156,8 @@ void (async () => {
       preview_bytes: secondHash.bytes, bounded_preview: true, keyboard_pane_resize: !compact,
       compact, viewport: [innerWidth, innerHeight], restored_locale: restoredLocale,
       full_file_path: true, locale: "en", version, scheme, opening_progress: true, copyright: true,
-      export_path: task.result.output_paths[0], export_confirmations: checks.length };
+      export_path: task.result.output_paths[0], export_confirmations: checks.length,
+      clip_tab_and_preflight: true };
   } catch (error) {
     window.__frameClipperVerification = { ok: false, error: String(error), page: document.body.innerText.slice(0, 1400) };
   }

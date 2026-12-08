@@ -133,10 +133,6 @@ export function detectShortcutConflicts(
   return conflicts;
 }
 
-export const PREVIEW_SHORTCUTS = SHORTCUT_ORDER.filter((action) =>
-  action !== "mark_in" && action !== "mark_out" && action !== "preflight",
-);
-
 export function formatShortcutLabel(combo: string): string {
   return combo
     .replace(/^Key([A-Z])$/, "$1")
