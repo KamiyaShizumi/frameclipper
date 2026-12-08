@@ -38,7 +38,7 @@ Rust 库的 `Tools::native_raw_frame` 接收源快照、索引、目标帧号和
 
 宿主启动 `FrameClipper.Media.exe desktop-service <工具目录>`。输入沿用 `webview2-v1` 的 JSON RPC，并以 UTF-8 换行分隔。输出每条以 4 字节小端长度开头，后接 JSON 回复和可选的 PNG 字节。PNG 长度取自回复的预览元数据，由宿主转换成 WebView2 只读共享缓冲。每个窗口会话持有一个源修订和一份活动视频流索引，索引页最多 2,000 帧。扫描达到 500,000 帧时，返回可定位的前段和 `limit_reached: true`，总帧数保持未知。
 
-当前真实桥接支持本地目录和文件路径、媒体打开、分页索引、预览及取消、设置读取与写入和版本信息。粘贴完整媒体路径时，`listDirectory` 返回 `selected_file` 并预选该文件。视频片段导出返回 `export_unavailable`。
+当前真实桥接支持本地目录和文件路径、媒体打开、分页索引、预览及取消、设置读取与写入和版本信息。粘贴完整媒体路径时，`listDirectory` 返回 `selected_file` 并预选该文件。
 
 ### 静帧文件导出
 
@@ -51,6 +51,12 @@ Rust 库的 `Tools::native_raw_frame` 接收源快照、索引、目标帧号和
 Dolby Vision 仅在源流声明原始 RPU 且能确认 HEVC 长度前缀和唯一匹配访问单元时归档。PTS 绑定原始压缩包和已验证的呈现帧。若存在 RPU，`<图像文件名>.rpu` 存储四字节 Annex B 起始码和完整的单个 type 62 NAL，原始 NAL 字节及防竞争码保持原样。封装前缀从包中的长度转成起始码。JSON 报告源 Profile、Level、基本层兼容 ID、访问单元 PTS 和 DTS、字节数与 SHA-256。确认缺失的帧只记录缺失状态。图像、JSON 和 RPU 同组提交，同名冲突分配新序号。RPU 伴随件供归档和后续处理，增强层视频（包含 Profile 7 FEL）和 Dolby Vision 播放或渲染在此格式范围之外。HDR PNG 仅接受内含 HDR10 兼容基本层的已识别 Dolby Vision Profile 7（兼容 ID 6）或 Profile 8.1（兼容 ID 1）。[Dolby Vision bitstream profiles](https://ott.dolby.com/OnDelKits/Dolby_Vision_Online_Delivery_Kit/v1/Documentation/Specs/Visio_Profiles/help_files/topics/c_dovi_profiles_public.html)
 
 SDR PPM（P6）和 PAM（P7）以无压缩 RGB 写入保留尺寸的 8 位或 16 位像素。预检确认 RGB 转换及缺少色彩标记等元数据。后端检查完整头部与像素字节数，并独立解码核对每个输出。HDR 源使用 RAW。
+
+### 视频单轨原码截取
+
+`planExport` 接收 `kind: "clip"`、`mode: "stream_copy"`、`container: "source"` 或 `"mp4"` 和 `encoder: null`。当前支持 `hvc1` 或 `hev1` 的 Dolby Vision Profile 8.1 MP4，含 HDR10 兼容基本层且无增强层。首尾帧均包含在内，须先建立完整索引。起点须为实际 HEVC IDR，终点须为下一个 IDR 的前一帧或源视频末帧。预检核对文件中真实 NAL 类型、完整包序列和呈现时间戳。范围不安全时返回 `clip_boundary_unsafe`，请求与实际范围一致才生成可执行的计划。单次最多 60 秒且不超过 2,048 帧。
+
+当前仅复制参考视频轨。其余轨道需要显式标为 `exclude` 并确认，省略章节也需要确认。输出文件名为 `<源文件名>.<首帧>.<末帧>.<全局序号>.mp4`。导出把首个呈现时间归零，按相同偏移平移 PTS 和 DTS，保留 B 帧的相对解码顺序。发表输出前核对视频配置（含 Dolby Vision、HDR 信号）、逐包哈希和时长，以及软件解码的全部帧像素和呈现时间。成功结果包含 `actual_range` 和 `validation: "deep"`。此验收涵盖软件解码，Dolby Vision 硬件渲染需单独验证。
 
 桌面预览对大于 2 MiB 的文件采用分布式抽样摘要，读取总量为 2 MiB，响应以 `identity.hash_scope: "sampled"` 标记。缓存页仍复核文件标识、大小和修改时间，索引与预览还会复核抽样摘要。抽样指纹可能无法发现采样范围外且保持文件大小、修改时间与标识不变的修改。CLI 媒体命令继续使用全文件 SHA-256。
 

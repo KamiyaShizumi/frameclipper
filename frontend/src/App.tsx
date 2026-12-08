@@ -145,7 +145,7 @@ export function App({
 
   const [form, setForm] = useState<ExportFormState>(() => ({
     ...initialForm("default"),
-    ...(transport.mode === "live" ? { batchTargets: "" } : {}),
+    ...(transport.mode === "live" ? { batchTargets: "", clipStart: "1", clipEnd: "" } : {}),
   }));
   const [plan, setPlan] = useState<ExportPlan | null>(null);
   const [planStale, setPlanStale] = useState(false);
@@ -716,9 +716,10 @@ export function App({
         request = {
           ...base,
           kind: "clip",
-          mode: form.clipMode,
-          container: form.container,
-          encoder: form.encoder,
+          validation: transport.mode === "live" ? "deep" : base.validation,
+          mode: transport.mode === "live" ? "stream_copy" : form.clipMode,
+          container: transport.mode === "live" ? "source" : form.container,
+          encoder: transport.mode === "live" ? null : form.encoder,
           first: firstParsed.address,
           last: lastParsed.address,
           streams: selections,

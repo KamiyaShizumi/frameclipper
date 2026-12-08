@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::clip::Clip;
 use crate::export_files::{Stage, atomic_write, output_directory, publish, reserve};
 use crate::source::{guard_source_read, local_path};
 use crate::still::{Format, StillInput, Target};
@@ -24,12 +25,45 @@ pub(crate) struct Prepared {
     pub(crate) payload: Value,
     pub(crate) source: Arc<MediaSource>,
     pub(crate) stream: u32,
-    pub(crate) format: Format,
-    pub(crate) targets: Vec<Target>,
+    pub(crate) selection: Selection,
     pub(crate) directory: PathBuf,
     pub(crate) source_name: String,
     pub(crate) confirmations: Vec<&'static str>,
-    pub(crate) may_archive_rpu: bool,
+}
+
+pub(crate) enum Selection {
+    Still {
+        format: Format,
+        targets: Vec<Target>,
+        may_archive_rpu: bool,
+    },
+    Clip(Clip),
+}
+
+impl Prepared {
+    fn range(&self) -> Value {
+        match &self.selection {
+            Selection::Still { .. } => Value::Null,
+            Selection::Clip(clip) => json!(clip.range()),
+        }
+    }
+
+    fn streams(&self) -> Value {
+        match &self.selection {
+            Selection::Still { format, .. } => json!([{"stream_index":self.stream,
+                "action":if *format == Format::Raw {"native_pixels"} else {"lossless_encode"}}]),
+            Selection::Clip(_) => json!(self.source.streams.iter().map(|stream|
+                json!({"stream_index":stream.index,"action":if stream.index == self.stream {"copy"} else {"exclude"}})
+            ).collect::<Vec<_>>()),
+        }
+    }
+
+    fn item_count(&self) -> usize {
+        match &self.selection {
+            Selection::Still { targets, .. } => targets.len(),
+            Selection::Clip(_) => 1,
+        }
+    }
 }
 
 struct Task {
@@ -73,11 +107,6 @@ impl Exports {
 
     pub(crate) fn prepare(&mut self, prepared: Prepared) -> Value {
         let id = self.next_id();
-        let number_list: Vec<_> = prepared
-            .targets
-            .iter()
-            .map(|target| target.frame.number)
-            .collect();
         let confirmed: Vec<_> = prepared
             .confirmations
             .iter()
@@ -87,25 +116,51 @@ impl Exports {
                 })
             })
             .collect();
-        let main = format!(
-            "{}.{{frame}}.{{sequence}}.{}",
-            prepared.source_name,
-            prepared.format.extension()
-        );
-        let mut names = vec![main.clone()];
-        if prepared.may_archive_rpu {
-            names.push(format!("{main}.rpu"));
-        }
-        if prepared.format == Format::Raw || prepared.may_archive_rpu {
-            names.push(format!("{main}.json"));
-        }
+        let (number_list, names) = match &prepared.selection {
+            Selection::Still {
+                format,
+                targets,
+                may_archive_rpu,
+            } => {
+                let main = format!(
+                    "{}.{{frame}}.{{sequence}}.{}",
+                    prepared.source_name,
+                    format.extension()
+                );
+                let mut names = vec![main.clone()];
+                if *may_archive_rpu {
+                    names.push(format!("{main}.rpu"));
+                }
+                if *format == Format::Raw || *may_archive_rpu {
+                    names.push(format!("{main}.json"));
+                }
+                (
+                    targets
+                        .iter()
+                        .map(|target| target.frame.number)
+                        .collect::<Vec<_>>(),
+                    names,
+                )
+            }
+            Selection::Clip(clip) => {
+                let range = clip.range();
+                (
+                    Vec::new(),
+                    vec![format!(
+                        "{}.{}.{}.{{sequence}}.mp4",
+                        prepared.source_name, range.first, range.last
+                    )],
+                )
+            }
+        };
+        let range = prepared.range();
         let value = json!({
             "plan_id":id, "revision":1, "request":prepared.payload, "frames":number_list,
             "status":if confirmed.is_empty() {"ready"} else {"needs_confirmation"},
-            "requested_range":null, "actual_range":null, "range_evidence":"verified",
-            "streams":[{"stream_index":prepared.stream, "action":if prepared.format == Format::Raw {"native_pixels"} else {"lossless_encode"}}],
+            "requested_range":range, "actual_range":range, "range_evidence":"verified",
+            "streams":prepared.streams(),
             "warnings":[], "confirmations":confirmed, "output_directory":display(&prepared.directory),
-            "expected_outputs":number_list.len(), "filename_templates":names,
+            "expected_outputs":prepared.item_count(), "filename_templates":names,
         });
         self.plan = Some((id, prepared));
         value
@@ -154,7 +209,7 @@ impl Exports {
         }
         plan.source.identity.recheck_metadata()?;
         let snapshot = json!({"task_id":id, "plan_id":id, "sequence":1, "phase":"queued", "cancellable":true,
-            "progress":{"completed":0, "total":plan.targets.len(), "unit":"items"},
+            "progress":{"completed":0, "total":plan.item_count(), "unit":"items"},
             "speed":null, "eta_seconds":null, "result":null, "failure":null});
         let state = Arc::new(Mutex::new(snapshot.clone()));
         let cancel = Arc::new(Cancellation::default());
@@ -167,7 +222,7 @@ impl Exports {
         let root = self.root.clone();
         let payload = plan.payload.clone();
         let task_id = id.clone();
-        self.worker = Some(std::thread::Builder::new().name("still-export".into()).spawn(move || {
+        self.worker = Some(std::thread::Builder::new().name("media-export".into()).spawn(move || {
             let mut execution = Execution { snapshot: task_state, journal, completed: 0, paths: Vec::new(), numbers: Vec::new(), frames: Vec::new() };
             let result = execution.run(&root, &task_id, tools, &plan, &token);
             let (phase, failure) = match result {
@@ -176,9 +231,10 @@ impl Exports {
                 Err(error) => ("failed", json!({"code":error.code,"details":{"message":error.message},"commands":error.commands})),
             };
             let result = (!execution.paths.is_empty()).then(|| json!({"output_paths":execution.paths,
-                "global_numbers":execution.numbers,"actual_range":null,"frames":execution.frames,
-                "streams":[{"stream_index":plan.stream,"action":if plan.format == Format::Raw {"native_pixels"} else {"lossless_encode"}}],
-                "validation":plan.payload["validation"],"warnings":plan.confirmations.iter().map(|code| json!({"code":code,"details":{}})).collect::<Vec<_>>()
+                "global_numbers":execution.numbers,"actual_range":plan.range(),"frames":execution.frames,
+                "streams":plan.streams(),
+                "validation":if matches!(plan.selection, Selection::Clip(_)) {json!("deep")} else {plan.payload["validation"].clone()},
+                "warnings":plan.confirmations.iter().map(|code| json!({"code":code,"details":{}})).collect::<Vec<_>>()
             }));
             execution.update(phase, false, json!(result), failure);
         })?);
@@ -328,7 +384,25 @@ impl Execution {
         cancel: &Cancellation,
     ) -> Result<()> {
         let stage = Stage::create(&root.join("temp"), id)?;
-        for target in &plan.targets {
+        let (format, targets) = match &plan.selection {
+            Selection::Still {
+                format, targets, ..
+            } => (*format, targets),
+            Selection::Clip(clip) => {
+                cancel.check()?;
+                self.update("running", true, Value::Null, Value::Null);
+                let guard = guard_source_read(&plan.source.identity.path);
+                plan.source.identity.recheck(cancel)?;
+                let path = clip.stage(&tools, &plan.source, plan.stream, &stage, cancel, || {
+                    self.update("verifying", true, Value::Null, Value::Null);
+                })?;
+                plan.source.identity.finish_read(guard, cancel)?;
+                let range = clip.range();
+                let name = format!("{}.{}", range.first, range.last);
+                return self.commit(root, plan, &name, &[(path.as_path(), "mp4")], None, cancel);
+            }
+        };
+        for target in targets {
             cancel.check()?;
             self.update("running", true, Value::Null, Value::Null);
             let guard = guard_source_read(&plan.source.identity.path);
@@ -338,75 +412,94 @@ impl Execution {
                 source: &plan.source,
                 stream: plan.stream,
                 target,
-                format: plan.format,
+                format,
                 stage: &stage,
             };
             let staged = input.stage(cancel, || {
                 self.update("verifying", true, Value::Null, Value::Null)
             })?;
             plan.source.identity.finish_read(guard, cancel)?;
-            self.update("committing", false, Value::Null, Value::Null);
-            cancel.check()?;
-            let mut committed = false;
-            for _ in 0..10_000 {
-                if output_directory(&plan.directory)? != plan.directory {
-                    return Err(Failure::new(
-                        "output_unavailable",
-                        "The output directory changed since preflight.",
-                    ));
-                }
-                let number = reserve(root)?;
-                let stem = format!("{}.{}.{}", plan.source_name, target.frame.number, number);
-                let pairs = staged
-                    .iter()
-                    .map(|path| {
-                        let suffix = path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .and_then(|name| name.strip_prefix("frame."))
-                            .ok_or_else(|| {
-                                Failure::new(
-                                    "output_sequence_invalid",
-                                    "The staged filename is invalid.",
-                                )
-                            })?;
-                        Ok((
-                            path.clone(),
-                            plan.directory.join(format!("{stem}.{suffix}")),
-                        ))
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                // Persist the intended final names before an output can appear.
-                {
-                    let mut value = self.snapshot.lock().unwrap();
-                    value["pending_paths"] =
-                        json!(pairs.iter().map(|(_, to)| display(to)).collect::<Vec<_>>());
-                    save(&self.journal, &value)?;
-                }
-                if publish(&pairs)? {
-                    self.paths.extend(pairs.iter().map(|(_, to)| display(to)));
-                    self.frames.push(target.frame.number);
-                    self.numbers.push(number.to_string());
-                    self.completed += 1;
-                    committed = true;
-                    break;
-                }
-            }
-            if !committed {
+            let outputs = staged
+                .iter()
+                .map(|path| {
+                    let suffix = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .and_then(|name| name.strip_prefix("frame."))
+                        .ok_or_else(|| {
+                            Failure::new(
+                                "output_sequence_invalid",
+                                "The staged filename is invalid.",
+                            )
+                        })?;
+                    Ok((path.as_path(), suffix))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.commit(
+                root,
+                plan,
+                &target.frame.number.to_string(),
+                &outputs,
+                Some(target.frame.number),
+                cancel,
+            )?;
+            stage.reset()?;
+        }
+        Ok(())
+    }
+
+    fn commit(
+        &mut self,
+        root: &Path,
+        plan: &Prepared,
+        selection: &str,
+        files: &[(&Path, &str)],
+        frame: Option<usize>,
+        cancel: &Cancellation,
+    ) -> Result<()> {
+        self.update("committing", false, Value::Null, Value::Null);
+        cancel.check()?;
+        for _ in 0..10_000 {
+            if output_directory(&plan.directory)? != plan.directory {
                 return Err(Failure::new(
-                    "output_conflicts",
-                    "Too many existing output names conflict with this frame.",
+                    "output_unavailable",
+                    "The output directory changed since preflight.",
                 ));
             }
+            let number = reserve(root)?;
+            let stem = format!("{}.{selection}.{number}", plan.source_name);
+            let pairs: Vec<_> = files
+                .iter()
+                .map(|(source, suffix)| {
+                    (
+                        source.to_path_buf(),
+                        plan.directory.join(format!("{stem}.{suffix}")),
+                    )
+                })
+                .collect();
+            // Persist the intended final names before an output can appear.
             {
+                let mut value = self.snapshot.lock().unwrap();
+                value["pending_paths"] =
+                    json!(pairs.iter().map(|(_, to)| display(to)).collect::<Vec<_>>());
+                save(&self.journal, &value)?;
+            }
+            if publish(&pairs)? {
+                self.paths.extend(pairs.iter().map(|(_, to)| display(to)));
+                self.numbers.push(number.to_string());
+                self.frames.extend(frame);
+                self.completed += 1;
                 let mut value = self.snapshot.lock().unwrap();
                 value["pending_paths"] = Value::Null;
                 value["committed_paths"] = json!(self.paths);
                 save(&self.journal, &value)?;
+                return Ok(());
             }
-            stage.reset()?;
         }
-        Ok(())
+        Err(Failure::new(
+            "output_conflicts",
+            "Too many existing output names conflict with this selection.",
+        ))
     }
 }
 

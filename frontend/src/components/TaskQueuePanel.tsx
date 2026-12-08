@@ -121,6 +121,12 @@ export function TaskQueuePanel({
                 {snap.result && (
                   <div className="fc-alert fc-alert--jade" style={{ fontSize: 11 }}>
                     <strong>{snap.result.validation === "simulated" ? t.tasks.simulatedNotice : t.tasks.writtenFiles}</strong>
+                    {snap.result.actual_range && snap.result.validation !== "simulated" && (
+                      <span className="fc-mono">
+                        {t.tasks.clipResult(snap.result.actual_range.first, snap.result.actual_range.last,
+                          snap.result.actual_range.count)}
+                      </span>
+                    )}
                     <span className="fc-mono">
                       {t.tasks.globalNumbers}: {snap.result.global_numbers.join(", ")}
                     </span>

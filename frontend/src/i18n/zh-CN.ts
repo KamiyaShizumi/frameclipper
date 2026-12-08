@@ -197,6 +197,7 @@ export interface Dictionary {
     encoderAuto: string;
     streamSelection: string;
     referenceStreamLocked: string;
+    clipScope: string;
     streamRetain: string;
     streamExclude: string;
     streamSeparate: string;
@@ -254,6 +255,7 @@ export interface Dictionary {
     globalNumbers: string;
     validationLabel: string;
     validationSimulated: string;
+    clipResult: (first: number, last: number, count: number) => string;
     copyLog: string;
   };
   taskPhases: Record<TaskPhase, string>;
@@ -543,6 +545,7 @@ export const zhCN: Dictionary = {
     encoderAuto: "自动（匹配源编码）",
     streamSelection: "流选择与策略",
     referenceStreamLocked: "当前参考流",
+    clipScope: "支持 Dolby Vision Profile 8.1 视频单轨。请从 IDR 帧开始，在下一个 IDR 的前一帧或视频末帧结束。",
     streamRetain: "保留",
     streamExclude: "排除",
     streamSeparate: "独立导出",
@@ -620,6 +623,7 @@ export const zhCN: Dictionary = {
     globalNumbers: "全局序号",
     validationLabel: "验证状态",
     validationSimulated: "模拟验证",
+    clipResult: (first, last, count) => `已验证第 ${first}–${last} 帧，共 ${count} 帧，保留源编码`,
     copyLog: "复制诊断日志",
   },
   taskPhases: {
@@ -874,6 +878,24 @@ export const zhCN: Dictionary = {
         return { title: "导出编号需要恢复", description: "编号状态不可用。请保留现有输出并检查应用数据。" };
       case "export_target_limit":
         return { title: "本次最多可导出 500 帧", description: "请将较长的导出任务分批。" };
+      case "clip_profile_unsupported":
+        return { title: "此视频无法原码截取", description: "请选择含 HDR10 兼容基本层的 Dolby Vision Profile 8.1 MP4 视频。" };
+      case "clip_mode_unsupported":
+        return { title: "此截片模式暂不可用", description: "请将视频原码复制到 MP4。" };
+      case "clip_video_only":
+        return { title: "此片段只支持一条视频轨", description: "请为其余轨道选择「排除」后重新预检。" };
+      case "clip_full_index_required":
+        return { title: "请先建立完整索引", description: "截片预检需要完整索引来确认起止帧。" };
+      case "clip_boundary_unsafe":
+        return { title: "此范围无法安全原码截取", description: "请从 IDR 帧开始，在下一个 IDR 的前一帧或视频末帧结束。导出包含所选首尾帧。" };
+      case "clip_range_limit":
+        return { title: "截取范围过长", description: "请选择最多 60 秒且不超过 2,048 帧的范围。" };
+      case "clip_excluded_tracks":
+        return { title: "仅导出所选视频轨", description: "MP4 文件会省略标记为「排除」的轨道。" };
+      case "clip_excluded_chapters":
+        return { title: "省略源章节", description: "导出的 MP4 将省略章节信息。" };
+      case "clip_verification_failed":
+        return { title: "片段校验失败", description: "暂存片段的码流、时间戳、色彩或解码帧与源不符。可查看任务日志或另选范围。" };
       case "export_unavailable":
         return { title: "导出暂不可用", description: "此开发版本支持打开媒体、逐帧定位和预览。" };
       case "directory_too_large":

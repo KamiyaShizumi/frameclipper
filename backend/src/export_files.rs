@@ -121,6 +121,10 @@ impl Stage {
         Ok(path)
     }
 
+    pub(crate) fn clip_path(&self) -> PathBuf {
+        self.root.join("clip.mp4")
+    }
+
     pub(crate) fn reset(&self) -> Result<()> {
         for name in [
             "frame.png",
@@ -131,6 +135,7 @@ impl Stage {
             "frame.raw.rpu",
             "frame.png.json",
             "frame.png.rpu",
+            "clip.mp4",
         ] {
             match fs::remove_file(self.root.join(name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),

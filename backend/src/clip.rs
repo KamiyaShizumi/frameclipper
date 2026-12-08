@@ -1,0 +1,619 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use crate::export_files::Stage;
+use crate::media::{args, decoder_args, display_micros};
+use crate::source::guard_source_read;
+use crate::{Cancellation, CommandRecord, Failure, Frame, FrameIndex, MediaSource, Result, Tools};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+const MAX_FRAMES: usize = 2048;
+const MAX_SECONDS: i128 = 60;
+
+#[derive(Serialize)]
+pub(crate) struct Range {
+    pub(crate) first: usize,
+    pub(crate) last: usize,
+    pub(crate) count: usize,
+    start_tick: String,
+    exclusive_end_tick: String,
+}
+
+pub(crate) struct Selection {
+    range: Range,
+    ticks: Vec<i64>,
+    end: i64,
+    next: Option<i64>,
+    timescale: u32,
+    seek: String,
+}
+
+#[derive(Deserialize)]
+struct Packet {
+    pts: i64,
+    dts: i64,
+    duration: i64,
+    pos: String,
+    size: String,
+    flags: String,
+    data_hash: String,
+}
+
+#[derive(Deserialize)]
+struct Sample {
+    streams: Vec<Value>,
+    packets: Vec<Packet>,
+}
+
+pub(crate) struct Clip {
+    selection: Selection,
+    packets: Vec<Packet>,
+    stream_details: Value,
+}
+
+fn unsafe_boundary() -> Failure {
+    Failure::new(
+        "clip_boundary_unsafe",
+        "Start on an IDR frame and end immediately before the next IDR, or at the end of the video.",
+    )
+}
+
+fn verification_failed() -> Failure {
+    Failure::new(
+        "clip_verification_failed",
+        "The staged clip did not match the approved video packets, timing, color, or decoded frames.",
+    )
+}
+
+fn unsupported() -> Failure {
+    Failure::new(
+        "clip_profile_unsupported",
+        "Stream copy currently requires a Dolby Vision Profile 8.1 HEVC MP4 video.",
+    )
+}
+
+fn pts(frame: &Frame) -> Result<i64> {
+    frame
+        .pts
+        .filter(|pts| frame.presentation_tick == Some(*pts))
+        .ok_or_else(unsafe_boundary)
+}
+
+impl Selection {
+    pub(crate) fn new(index: &FrameIndex, first: usize, last: usize) -> Result<Self> {
+        let range = index.range(first, last)?;
+        let next_frame = index.frames().get(last);
+        if range.first.keyframe_candidate != Some(true)
+            || next_frame.is_some_and(|frame| frame.keyframe_candidate != Some(true))
+        {
+            return Err(unsafe_boundary());
+        }
+        let timescale = index
+            .time_base
+            .filter(|base| base.numerator == 1 && base.denominator <= 1_000_000)
+            .ok_or_else(unsupported)?
+            .denominator;
+        let start = pts(range.first)?;
+        let end = pts(range.last)?
+            .checked_add(
+                range
+                    .last
+                    .duration_tick
+                    .filter(|&n| n > 0)
+                    .ok_or_else(unsafe_boundary)?,
+            )
+            .ok_or_else(unsafe_boundary)?;
+        let next = next_frame.map(pts).transpose()?;
+        if start < 0 || end <= start || next.is_some_and(|next| next != end) {
+            return Err(unsafe_boundary());
+        }
+        if range.count > MAX_FRAMES || i128::from(end - start) > MAX_SECONDS * i128::from(timescale)
+        {
+            return Err(Failure::new(
+                "clip_range_limit",
+                "Choose at most 60 seconds and 2048 frames.",
+            ));
+        }
+        let ticks = index.frames()[first - 1..last]
+            .iter()
+            .map(pts)
+            .collect::<Result<Vec<_>>>()?;
+        if ticks.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(unsafe_boundary());
+        }
+        let micros =
+            (i128::from(start) * 1_000_000 + i128::from(timescale / 2)) / i128::from(timescale);
+        let seek = display_micros(i64::try_from(micros).map_err(|_| unsafe_boundary())?);
+        Ok(Self {
+            range: Range {
+                first,
+                last,
+                count: range.count,
+                start_tick: start.to_string(),
+                exclusive_end_tick: end.to_string(),
+            },
+            ticks,
+            end,
+            next,
+            timescale,
+            seek,
+        })
+    }
+}
+
+pub(crate) fn check_video(source: &MediaSource, stream: u32) -> Result<()> {
+    let video = Tools::video_stream(source, stream)?;
+    let supported_container = source.format["format_name"]
+        .as_str()
+        .is_some_and(|names| names.split(',').any(|name| name == "mp4"))
+        && source.format["tags"]["major_brand"]
+            .as_str()
+            .is_some_and(|brand| brand != "qt  ");
+    let supported_profile = crate::hdr_png::dolby_config(&video.details).is_some_and(|record| {
+        record["dv_profile"] == 8
+            && record["dv_bl_signal_compatibility_id"] == 1
+            && record["rpu_present_flag"] == 1
+            && record["el_present_flag"] == 0
+            && record["bl_present_flag"] == 1
+    });
+    if !supported_container
+        || !supported_profile
+        || !crate::hdr_png::pq_base_layer(&video.details)
+        || !matches!(
+            video.details["codec_tag_string"].as_str(),
+            Some("hvc1" | "hev1")
+        )
+    {
+        return Err(unsupported());
+    }
+    Ok(())
+}
+
+impl Clip {
+    pub(crate) fn prepare(
+        tools: &Tools,
+        source: &MediaSource,
+        stream: u32,
+        selection: Selection,
+        cancel: &Cancellation,
+    ) -> Result<Self> {
+        let guard = guard_source_read(&source.identity.path);
+        source.identity.recheck(cancel)?;
+        let mut commands = Vec::new();
+        let result = (|| {
+            let source_path = &source.identity.path;
+            let seek = (selection.range.first != 1).then_some(selection.seek.as_str());
+            let mut sample = probe(
+                tools,
+                source_path,
+                Some(stream),
+                seek,
+                selection.range.count,
+                cancel,
+                &mut commands,
+            )?;
+            let next_packet = if selection.next.is_some() {
+                sample.packets.pop()
+            } else {
+                None
+            };
+            if sample.packets.len() != selection.range.count
+                || sample.packets[0].pts != selection.ticks[0]
+                || next_packet.as_ref().map(|packet| packet.pts) != selection.next
+                || sample
+                    .packets
+                    .windows(2)
+                    .any(|pair| pair[0].dts >= pair[1].dts)
+                || next_packet
+                    .as_ref()
+                    .is_some_and(|next| sample.packets.last().unwrap().dts >= next.dts)
+            {
+                return Err(unsafe_boundary());
+            }
+            let mut presented: Vec<_> = sample.packets.iter().collect();
+            presented.sort_unstable_by_key(|packet| packet.pts);
+            for (position, packet) in presented.into_iter().enumerate() {
+                let following = selection
+                    .ticks
+                    .get(position + 1)
+                    .copied()
+                    .unwrap_or(selection.end);
+                if packet.pts != selection.ticks[position]
+                    || packet.pts.checked_add(packet.duration) != Some(following)
+                    || packet.flags.contains(['D', 'C'])
+                {
+                    return Err(unsafe_boundary());
+                }
+            }
+            let length = length_size(tools, source_path, stream, cancel, &mut commands)?;
+            let mut file = File::open(source_path)?;
+            check_idr(&mut file, &sample.packets[0], length)?;
+            if let Some(packet) = &next_packet {
+                check_idr(&mut file, packet, length)?;
+            }
+            let stream_details = only_stream(sample.streams)?;
+            source.identity.finish_read(guard, cancel)?;
+            Ok(Self {
+                selection,
+                packets: sample.packets,
+                stream_details,
+            })
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
+    pub(crate) fn range(&self) -> &Range {
+        &self.selection.range
+    }
+
+    pub(crate) fn stage(
+        &self,
+        tools: &Tools,
+        source: &MediaSource,
+        stream: u32,
+        stage: &Stage,
+        cancel: &Cancellation,
+        verifying: impl FnOnce(),
+    ) -> Result<PathBuf> {
+        let path = stage.clip_path();
+        let mut commands = Vec::new();
+        let result = (|| {
+            let selected = &self.selection;
+            let count = selected.range.count.to_string();
+            let timescale = selected.timescale.to_string();
+            let mut arguments = decoder_args(1);
+            arguments.extend(args(&["-nostdin", "-xerror", "-n"]));
+            add_seek(&mut arguments, selected, false);
+            arguments.extend(args(&["-i"]));
+            arguments.push(source.identity.path.as_os_str().to_owned());
+            arguments.extend(args(&[
+                "-map",
+                &format!("0:{stream}"),
+                "-c",
+                "copy",
+                "-frames:v",
+                &count,
+                "-tag:v",
+                self.stream_details["codec_tag_string"]
+                    .as_str()
+                    .ok_or_else(verification_failed)?,
+                "-map_chapters",
+                "-1",
+                "-avoid_negative_ts",
+                "disabled",
+                "-use_editlist",
+                "1",
+                "-video_track_timescale",
+                &timescale,
+                "-strict",
+                "unofficial",
+            ]));
+            if let Some(created) = self.stream_details["tags"]["creation_time"].as_str() {
+                // The MP4 muxer takes its track-header timestamp from container metadata.
+                arguments.extend(args(&["-metadata", &format!("creation_time={created}")]));
+            }
+            arguments.extend(args(&["-f", "mp4"]));
+            arguments.push(path.as_os_str().to_owned());
+            tools.clip_command(false, &arguments, cancel, &mut commands)?;
+            verifying();
+            let output = probe(
+                tools,
+                &path,
+                None,
+                None,
+                selected.range.count,
+                cancel,
+                &mut commands,
+            )?;
+            if only_stream(output.streams)? != self.stream_details
+                || output.packets.len() != self.packets.len()
+            {
+                return Err(verification_failed());
+            }
+            let start = selected.ticks[0];
+            if self
+                .packets
+                .iter()
+                .zip(&output.packets)
+                .any(|(reference, output)| {
+                    reference.pts.checked_sub(start) != Some(output.pts)
+                        || reference.dts.checked_sub(start) != Some(output.dts)
+                        || reference.duration != output.duration
+                        || reference.flags != output.flags
+                        || reference.data_hash != output.data_hash
+                })
+            {
+                return Err(verification_failed());
+            }
+            let reference = decoded(
+                tools,
+                &source.identity.path,
+                stream,
+                selected,
+                true,
+                cancel,
+                &mut commands,
+            )?;
+            let copy = decoded(tools, &path, 0, selected, false, cancel, &mut commands)?;
+            if copy.len() != selected.range.count
+                || reference.len() != copy.len()
+                || reference.iter().zip(&copy).zip(&selected.ticks).any(
+                    |((source, frame), &tick)| {
+                        source.pts != tick
+                            || frame.pts != tick - start
+                            || source.bytes != frame.bytes
+                            || source.hash != frame.hash
+                    },
+                )
+            {
+                return Err(verification_failed());
+            }
+            Ok(path)
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+}
+
+fn only_stream(mut streams: Vec<Value>) -> Result<Value> {
+    if streams.len() != 1 {
+        return Err(verification_failed());
+    }
+    Ok(streams.pop().unwrap())
+}
+
+fn add_seek(arguments: &mut Vec<std::ffi::OsString>, selection: &Selection, decoded: bool) {
+    if selection.range.first != 1 {
+        arguments.extend(args(&["-seek_timestamp", "1", "-ss", &selection.seek]));
+        if decoded {
+            arguments.extend(args(&["-noaccurate_seek"]));
+        }
+    }
+}
+
+fn probe(
+    tools: &Tools,
+    path: &Path,
+    stream: Option<u32>,
+    seek: Option<&str>,
+    count: usize,
+    cancel: &Cancellation,
+    commands: &mut Vec<CommandRecord>,
+) -> Result<Sample> {
+    let mut arguments = decoder_args(1);
+    if let Some(stream) = stream {
+        arguments.extend(args(&["-select_streams", &stream.to_string()]));
+    }
+    let interval = format!("{}%+#{}", seek.unwrap_or(""), count + 1);
+    arguments.extend(args(&[
+        "-read_intervals", &interval, "-show_streams", "-show_packets", "-show_data_hash", "sha256",
+        "-show_entries", concat!(
+            "stream=codec_type,codec_name,codec_tag_string,time_base,width,height,pix_fmt,chroma_location,",
+            "color_range,color_space,color_transfer,color_primaries,sample_aspect_ratio,extradata_hash:",
+            "stream_side_data:packet=pts,dts,duration,pos,size,flags,data_hash"
+        ), "-of", "json", "-i",
+    ]));
+    arguments.push(path.as_os_str().to_owned());
+    let text = tools.clip_command(true, &arguments, cancel, commands)?;
+    serde_json::from_str(&text).map_err(|_| verification_failed())
+}
+
+fn length_size(
+    tools: &Tools,
+    path: &Path,
+    stream: u32,
+    cancel: &Cancellation,
+    commands: &mut Vec<CommandRecord>,
+) -> Result<usize> {
+    let mut arguments = decoder_args(1);
+    arguments.extend(args(&[
+        "-select_streams",
+        &stream.to_string(),
+        "-show_streams",
+        "-show_data",
+        "-show_entries",
+        "stream=extradata,extradata_size",
+        "-of",
+        "json",
+        "-i",
+    ]));
+    arguments.push(path.as_os_str().to_owned());
+    let value: Value =
+        serde_json::from_str(&tools.clip_command(true, &arguments, cancel, commands)?)
+            .map_err(|_| unsafe_boundary())?;
+    crate::dovi::length_size(&value["streams"][0]).map_err(|_| unsafe_boundary())
+}
+
+fn check_idr(file: &mut (impl Read + Seek), packet: &Packet, length: usize) -> Result<()> {
+    let mut remaining = packet
+        .size
+        .parse::<usize>()
+        .ok()
+        .filter(|size| *size <= 24 * 1024 * 1024)
+        .ok_or_else(unsafe_boundary)?;
+    let start = packet.pos.parse::<u64>().map_err(|_| unsafe_boundary())?;
+    if !packet.flags.starts_with('K') {
+        return Err(unsafe_boundary());
+    }
+    file.seek(SeekFrom::Start(start))?;
+    let mut nal_count = 0;
+    while remaining >= length + 3 && nal_count < 256 {
+        let mut prefix = [0; 4];
+        file.read_exact(&mut prefix[4 - length..])?;
+        let size = u32::from_be_bytes(prefix) as usize;
+        remaining -= length;
+        if !(3..=remaining).contains(&size) {
+            break;
+        }
+        let mut nal = [0; 3];
+        file.read_exact(&mut nal)?;
+        let kind = (nal[0] >> 1) & 63;
+        if kind < 32 {
+            if matches!(kind, 19 | 20)
+                && nal[0] & 0x81 == 0
+                && nal[1] >> 3 == 0
+                && nal[1] & 7 != 0
+                && nal[2] & 0x80 != 0
+            {
+                return Ok(());
+            }
+            break;
+        }
+        file.seek(SeekFrom::Current((size - 3) as i64))?;
+        remaining -= size;
+        nal_count += 1;
+    }
+    Err(unsafe_boundary())
+}
+
+struct Decoded {
+    pts: i64,
+    bytes: u64,
+    hash: String,
+}
+
+fn decoded(
+    tools: &Tools,
+    path: &Path,
+    stream: u32,
+    selection: &Selection,
+    reference: bool,
+    cancel: &Cancellation,
+    commands: &mut Vec<CommandRecord>,
+) -> Result<Vec<Decoded>> {
+    let base = format!("1/{}", selection.timescale);
+    let mut arguments = decoder_args(4);
+    arguments.extend(args(&[
+        "-nostdin",
+        "-xerror",
+        "-err_detect",
+        "explode",
+        "-copyts",
+        "-noautorotate",
+    ]));
+    if reference {
+        add_seek(&mut arguments, selection, true);
+    }
+    arguments.extend(args(&["-i"]));
+    arguments.push(path.as_os_str().to_owned());
+    arguments.extend(args(&["-map", &format!("0:{stream}"), "-vf"]));
+    let filter = if reference {
+        format!(
+            "settb={base},select=between(pts\\,{}\\,{})",
+            selection.ticks[0],
+            selection.ticks.last().unwrap()
+        )
+    } else {
+        format!("settb={base}")
+    };
+    arguments.push(filter.into());
+    let count = selection.ticks.len() + usize::from(!reference);
+    arguments.extend(args(&[
+        "-frames:v",
+        &count.to_string(),
+        "-fps_mode",
+        "passthrough",
+        "-enc_time_base",
+        &base,
+        "-noautoscale",
+        "-pix_fmt",
+        "+yuv420p10le",
+        "-c:v",
+        "rawvideo",
+        "-threads:v",
+        "1",
+        "-f",
+        "framehash",
+        "-hash",
+        "sha256",
+        "pipe:1",
+    ]));
+    let text = tools.clip_command(false, &arguments, cancel, commands)?;
+    text.lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let entry: Vec<_> = line.split(',').map(str::trim).collect();
+            let [_, _, pts, _, bytes, hash] = entry.as_slice() else {
+                return Err(verification_failed());
+            };
+            Ok(Decoded {
+                pts: pts.parse().map_err(|_| verification_failed())?,
+                bytes: bytes.parse().map_err(|_| verification_failed())?,
+                hash: (*hash).to_owned(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DurationSource, TimeBase, TimestampSource};
+    use std::io::Cursor;
+
+    #[test]
+    fn checks_the_coded_idr_not_just_the_container_key_flag() {
+        let packet = Packet {
+            pts: 0,
+            dts: 0,
+            duration: 1,
+            pos: "0".into(),
+            size: "7".into(),
+            flags: "K__".into(),
+            data_hash: String::new(),
+        };
+        let sample =
+            |nal_type: u8, first_slice| Cursor::new([0, 0, 0, 3, nal_type << 1, 1, first_slice]);
+        assert!(check_idr(&mut sample(19, 128), &packet, 4).is_ok());
+        assert!(check_idr(&mut sample(20, 128), &packet, 4).is_ok());
+        assert_eq!(
+            check_idr(&mut sample(21, 128), &packet, 4)
+                .unwrap_err()
+                .code,
+            "clip_boundary_unsafe"
+        );
+        assert_eq!(
+            check_idr(&mut sample(19, 0), &packet, 4).unwrap_err().code,
+            "clip_boundary_unsafe"
+        );
+    }
+
+    #[test]
+    fn accepts_only_inclusive_complete_groups_or_the_final_group() {
+        let frames = (1..=8)
+            .map(|number| Frame {
+                number,
+                pts: Some((number as i64 - 1) * 1000),
+                dts: None,
+                presentation_tick: Some((number as i64 - 1) * 1000),
+                duration_tick: Some(1000),
+                timestamp_source: TimestampSource::PresentationTimestamp,
+                duration_source: DurationSource::DecodedFrame,
+                keyframe_candidate: Some(number == 1 || number == 5),
+                picture_type: None,
+                width: None,
+                height: None,
+                pixel_format: None,
+            })
+            .collect();
+        let index = FrameIndex::new(
+            "test".into(),
+            "test".into(),
+            0,
+            Some(TimeBase {
+                numerator: 1,
+                denominator: 24000,
+            }),
+            frames,
+        );
+        let first = Selection::new(&index, 1, 4).unwrap();
+        assert_eq!(first.ticks, [0, 1000, 2000, 3000]);
+        assert_eq!(first.next, Some(4000));
+        assert_eq!(Selection::new(&index, 5, 8).unwrap().next, None);
+        assert!(Selection::new(&index, 2, 4).is_err());
+        assert!(Selection::new(&index, 1, 3).is_err());
+        assert!(Selection::new(&index, 1, 5).is_err());
+    }
+}

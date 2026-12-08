@@ -295,15 +295,17 @@ export function ExportPanel({
           <div className="fc-grid-2">
             <div className="fc-field">
               <span className="fc-field__label">{t.exportPanel.clipMode}</span>
-              <FcSelect
-                ariaLabel={t.exportPanel.clipMode}
-                value={form.clipMode}
-                options={[
-                  { value: "stream_copy", label: t.exportPanel.streamCopyMode },
-                  { value: "frame_accurate", label: t.exportPanel.frameAccurateMode },
-                ]}
-                onChange={(clipMode) => onChangeForm({ clipMode })}
-              />
+              {live ? <span>{t.exportPanel.streamCopyMode} / MP4</span> : (
+                <FcSelect
+                  ariaLabel={t.exportPanel.clipMode}
+                  value={form.clipMode}
+                  options={[
+                    { value: "stream_copy", label: t.exportPanel.streamCopyMode },
+                    { value: "frame_accurate", label: t.exportPanel.frameAccurateMode },
+                  ]}
+                  onChange={(clipMode) => onChangeForm({ clipMode })}
+                />
+              )}
             </div>
             <div className="fc-field">
               <span className="fc-field__label">{t.exportPanel.addressKindLabel}</span>
@@ -328,6 +330,7 @@ export function ExportPanel({
                   data-fc-text-input="true"
                   className="fc-input fc-mono"
                   value={form.clipStart}
+                  aria-label={t.exportPanel.clipStart}
                   onChange={(e) => onChangeForm({ clipStart: e.target.value })}
                 />
                 <FcButton size="sm" disabled={currentFrameNumber === null} onClick={onFillCurrentClipStart}>
@@ -348,6 +351,7 @@ export function ExportPanel({
                   data-fc-text-input="true"
                   className="fc-input fc-mono"
                   value={form.clipEnd}
+                  aria-label={t.exportPanel.clipEnd}
                   onChange={(e) => onChangeForm({ clipEnd: e.target.value })}
                 />
                 <FcButton size="sm" disabled={currentFrameNumber === null} onClick={onFillCurrentClipEnd}>
@@ -368,29 +372,31 @@ export function ExportPanel({
             </div>
           )}
 
-          <div className="fc-grid-2">
-            <div className="fc-field">
-              <span className="fc-field__label">{t.exportPanel.container}</span>
-              <FcSelect
-                ariaLabel={t.exportPanel.container}
-                value={form.container}
-                options={CLIP_CONTAINERS.map((c) => ({ value: c, label: c.toUpperCase() }))}
-                onChange={(container) => onChangeForm({ container })}
-              />
+          {live ? <span className="fc-live-hint">{t.exportPanel.clipScope}</span> : (
+            <div className="fc-grid-2">
+              <div className="fc-field">
+                <span className="fc-field__label">{t.exportPanel.container}</span>
+                <FcSelect
+                  ariaLabel={t.exportPanel.container}
+                  value={form.container}
+                  options={CLIP_CONTAINERS.map((c) => ({ value: c, label: c.toUpperCase() }))}
+                  onChange={(container) => onChangeForm({ container })}
+                />
+              </div>
+              <div className="fc-field">
+                <span className="fc-field__label">{t.exportPanel.videoEncoder}</span>
+                <FcSelect
+                  ariaLabel={t.exportPanel.videoEncoder}
+                  value={form.encoder ?? "auto"}
+                  options={CLIP_ENCODERS.map((enc) => ({
+                    value: enc ?? "auto",
+                    label: enc ?? t.exportPanel.encoderAuto,
+                  }))}
+                  onChange={(val) => onChangeForm({ encoder: val === "auto" ? null : val })}
+                />
+              </div>
             </div>
-            <div className="fc-field">
-              <span className="fc-field__label">{t.exportPanel.videoEncoder}</span>
-              <FcSelect
-                ariaLabel={t.exportPanel.videoEncoder}
-                value={form.encoder ?? "auto"}
-                options={CLIP_ENCODERS.map((enc) => ({
-                  value: enc ?? "auto",
-                  label: enc ?? t.exportPanel.encoderAuto,
-                }))}
-                onChange={(val) => onChangeForm({ encoder: val === "auto" ? null : val })}
-              />
-            </div>
-          </div>
+          )}
 
           {media && (
             <div className="fc-field">
@@ -495,15 +501,19 @@ export function ExportPanel({
       </div>
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-        <FcSegmented
-          ariaLabel={t.exportPanel.validationLevel}
-          value={form.validation}
-          options={[
-            { value: "default", label: t.exportPanel.validationDefault },
-            { value: "deep", label: t.exportPanel.validationDeep },
-          ]}
-          onChange={(validation) => onChangeForm({ validation })}
-        />
+        {live && form.kind === "clip" ? (
+          <span className="fc-live-hint">{t.exportPanel.validationLevel} / {t.exportPanel.validationDeep}</span>
+        ) : (
+          <FcSegmented
+            ariaLabel={t.exportPanel.validationLevel}
+            value={form.validation}
+            options={[
+              { value: "default", label: t.exportPanel.validationDefault },
+              { value: "deep", label: t.exportPanel.validationDeep },
+            ]}
+            onChange={(validation) => onChangeForm({ validation })}
+          />
+        )}
 
         <FcButton
           variant="aqua"

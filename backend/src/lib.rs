@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod clip;
 mod demand;
 mod desktop;
 mod desktop_export;

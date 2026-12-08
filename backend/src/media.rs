@@ -50,7 +50,7 @@ pub(crate) enum PreviewPosition {
     },
 }
 
-fn display_micros(micros: i64) -> String {
+pub(crate) fn display_micros(micros: i64) -> String {
     let magnitude = micros.unsigned_abs();
     let sign = if micros < 0 { "-" } else { "" };
     format!(
@@ -162,7 +162,7 @@ pub struct Tools {
     temp: PathBuf,
 }
 
-fn args(values: &[&str]) -> Vec<OsString> {
+pub(crate) fn args(values: &[&str]) -> Vec<OsString> {
     values.iter().map(|value| OsString::from(*value)).collect()
 }
 
@@ -170,7 +170,7 @@ fn input_args() -> Vec<OsString> {
     decoder_args(1)
 }
 
-fn decoder_args(threads: usize) -> Vec<OsString> {
+pub(crate) fn decoder_args(threads: usize) -> Vec<OsString> {
     let mut arguments = args(&[
         "-v",
         "error",
@@ -1037,6 +1037,19 @@ impl Tools {
         commands: &mut Vec<CommandRecord>,
     ) -> Result<String> {
         text_output(executable, &self.temp, arguments, cancellation, commands)
+    }
+
+    pub(crate) fn clip_command(
+        &self,
+        probe: bool,
+        arguments: &[OsString],
+        cancellation: &Cancellation,
+        commands: &mut Vec<CommandRecord>,
+    ) -> Result<String> {
+        let executable = if probe { &self.ffprobe } else { &self.ffmpeg };
+        let text = self.execute_text(executable, arguments, cancellation, commands)?;
+        check_diagnostics(commands)?;
+        Ok(text)
     }
 }
 

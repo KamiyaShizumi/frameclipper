@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::demand::{Address, DemandContext, DemandState, unconfirmed};
-use crate::desktop_export::{Approval, Exports, Prepared};
+use crate::desktop_export::{Approval, Exports, Prepared, Selection};
 use crate::desktop_index::ProgressiveIndex;
 use crate::export_files;
 use crate::index_cache::{CACHE_BYTES, IndexCache};
@@ -610,11 +610,14 @@ impl Session {
         rpc_id: &str,
         cancel: &Cancellation,
     ) -> Result<Value> {
+        if !matches!(payload["validation"].as_str(), Some("default" | "deep")) {
+            return Err(invalid());
+        }
+        if payload["kind"] == "clip" {
+            return self.prepare_clip(payload, cancel);
+        }
         if payload["kind"] != "still" {
-            return Err(Failure::new(
-                "export_unavailable",
-                "Video clip export is not available in this build.",
-            ));
+            return Err(invalid());
         }
         let format = typed::<Format>(&payload["format"]).map_err(|_| {
             Failure::new(
@@ -627,39 +630,12 @@ impl Session {
         } else {
             "lossless_image"
         };
-        if payload["mode"] != mode
-            || !matches!(payload["validation"].as_str(), Some("default" | "deep"))
-        {
+        if payload["mode"] != mode {
             return Err(invalid());
         }
-        let reference = typed::<SourceRef>(&payload["source"])?;
-        let stream = typed::<u32>(&payload["stream_index"])?;
-        let source = Arc::clone(self.media_for(&reference)?);
+        let (source, stream, directory, source_name) = self.export_destination(payload)?;
         let video = Tools::video_stream(&source, stream)?;
         format.validate_color(&video.details)?;
-        let path = payload["output_directory"]
-            .as_str()
-            .or(self.settings.output_directory.as_deref())
-            .ok_or_else(|| {
-                Failure::new(
-                    "output_directory_required",
-                    "Select an output directory before preflight.",
-                )
-            })?;
-        let directory = export_files::output_directory(Path::new(path))?;
-        let source_name = source
-            .identity
-            .path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(invalid)?
-            .to_owned();
-        if source_name.encode_utf16().count() > 210 {
-            return Err(Failure::new(
-                "output_name_too_long",
-                "The source name leaves no room for the required output suffix.",
-            ));
-        }
         let addresses = typed::<Vec<Address>>(&payload["targets"])?;
         if addresses.is_empty() || addresses.len() > 500 {
             return Err(Failure::new(
@@ -777,12 +753,136 @@ impl Session {
             payload: payload.clone(),
             source,
             stream,
-            format,
-            targets,
+            selection: Selection::Still {
+                format,
+                targets,
+                may_archive_rpu,
+            },
             directory,
             source_name,
             confirmations,
-            may_archive_rpu,
+        }))
+    }
+
+    fn export_destination(
+        &self,
+        payload: &Value,
+    ) -> Result<(Arc<MediaSource>, u32, PathBuf, String)> {
+        let reference = typed::<SourceRef>(&payload["source"])?;
+        let stream = typed::<u32>(&payload["stream_index"])?;
+        let source = Arc::clone(self.media_for(&reference)?);
+        let path = payload["output_directory"]
+            .as_str()
+            .or(self.settings.output_directory.as_deref())
+            .ok_or_else(|| {
+                Failure::new(
+                    "output_directory_required",
+                    "Select an output directory before preflight.",
+                )
+            })?;
+        let directory = export_files::output_directory(Path::new(path))?;
+        let name = source
+            .identity
+            .path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(invalid)?
+            .to_owned();
+        if name.encode_utf16().count() > 210 {
+            return Err(Failure::new(
+                "output_name_too_long",
+                "The source name leaves no room for the required output suffix.",
+            ));
+        }
+        Ok((source, stream, directory, name))
+    }
+
+    fn prepare_clip(&mut self, payload: &Value, cancel: &Cancellation) -> Result<Value> {
+        if payload["mode"] != "stream_copy"
+            || !payload["encoder"].is_null()
+            || !matches!(payload["container"].as_str(), Some("source" | "mp4"))
+        {
+            return Err(Failure::new(
+                "clip_mode_unsupported",
+                "Choose Stream Copy, Source Container or MP4, and Automatic encoder.",
+            ));
+        }
+        let (source, stream, directory, source_name) = self.export_destination(payload)?;
+        crate::clip::check_video(&source, stream)?;
+        let mut excluded = HashSet::new();
+        for selection in payload["streams"].as_array().ok_or_else(invalid)? {
+            let index = typed::<u32>(&selection["stream_index"])?;
+            if !source.streams.iter().any(|track| track.index == index) || !excluded.insert(index) {
+                return Err(invalid());
+            }
+            if selection["action"] != if index == stream { "retain" } else { "exclude" } {
+                return Err(Failure::new(
+                    "clip_video_only",
+                    "Exclude all tracks except the reference video.",
+                ));
+            }
+        }
+        if source
+            .streams
+            .iter()
+            .any(|track| track.index != stream && !excluded.contains(&track.index))
+        {
+            return Err(Failure::new(
+                "clip_video_only",
+                "Exclude all tracks except the reference video.",
+            ));
+        }
+        let address = |key| typed::<Address>(&payload[key]);
+        let first = address("first")?;
+        let last = address("last")?;
+        let from_index = |index: &FrameIndex| {
+            let number = |address: &Address, end| match address {
+                Address::Frame { number } => Ok(*number),
+                Address::Time { text } => Ok(index.frame_at_time(text, end)?.number),
+                _ => Err(invalid()),
+            };
+            crate::clip::Selection::new(index, number(&first, false)?, number(&last, true)?)
+        };
+        let matching = |index: &FrameIndex| {
+            index.complete
+                && index.stream_index == stream
+                && index.source_sha256 == source.identity.sha256
+        };
+        let selected = self
+            .index
+            .as_ref()
+            .filter(|index| matching(index))
+            .map(from_index)
+            .or_else(|| {
+                let state = self.progressive_index.as_ref()?.state.lock().unwrap();
+                state
+                    .ready
+                    .as_ref()
+                    .filter(|index| matching(index))
+                    .map(from_index)
+            })
+            .ok_or_else(|| {
+                Failure::new(
+                    "clip_full_index_required",
+                    "Build the full index to verify both clip boundaries.",
+                )
+            })??;
+        let clip = crate::clip::Clip::prepare(&self.tools, &source, stream, selected, cancel)?;
+        let mut confirmations = Vec::new();
+        if source.streams.len() > 1 {
+            confirmations.push("clip_excluded_tracks");
+        }
+        if !source.chapters.is_empty() {
+            confirmations.push("clip_excluded_chapters");
+        }
+        Ok(self.exports.prepare(Prepared {
+            payload: payload.clone(),
+            source,
+            stream,
+            selection: Selection::Clip(clip),
+            directory,
+            source_name,
+            confirmations,
         }))
     }
 

@@ -1,6 +1,6 @@
 # Frame Clipper
 
-Frame Clipper 是面向 Windows 10 和 11 的视频工具，用于按实际解码帧提取静帧与截取片段。Windows x64 开发版支持本地媒体、按需索引、完整索引及原始帧定位。桌面静帧导出提供原生 RAW（含 JSON）、符合条件的 SDR PNG、PPM、PAM 和 16 位 BT.2020/PQ HDR PNG。符合条件的 Dolby Vision HEVC 可逐帧保存 RPU 伴随文件。右侧面板可选择目标和目录、核对预检结果并跟踪写入。视频片段导出仍在开发。
+Frame Clipper 是面向 Windows 10 和 11 的视频工具，用于按实际解码帧提取静帧与截取片段。Windows x64 开发版支持本地媒体、按需索引、完整索引及原始帧定位。桌面静帧导出提供原生 RAW（含 JSON）、符合条件的 SDR PNG、PPM、PAM 和 16 位 BT.2020/PQ HDR PNG。符合条件的 Dolby Vision HEVC 可逐帧保存 RPU 伴随文件。视频截取支持 Dolby Vision Profile 8.1 MP4 在已核实 IDR 边界上的视频单轨原码复制。右侧面板可选择目标和目录、核对预检结果并跟踪写入。
 
 ## 从这里开始
 

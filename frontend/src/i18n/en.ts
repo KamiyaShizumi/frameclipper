@@ -206,6 +206,7 @@ export const en: Dictionary = {
     encoderAuto: "Auto (Match Source)",
     streamSelection: "Stream Selection",
     referenceStreamLocked: "Active reference",
+    clipScope: "Dolby Vision Profile 8.1 video only. Start on an IDR frame and end just before the next IDR or on the final frame.",
     streamRetain: "Retain",
     streamExclude: "Exclude",
     streamSeparate: "Export Separately",
@@ -283,6 +284,8 @@ export const en: Dictionary = {
     globalNumbers: "Global Numbers",
     validationLabel: "Validation",
     validationSimulated: "Simulated",
+    clipResult: (first: number, last: number, count: number) =>
+      `Frames #${first}–#${last} (${count}) verified without re-encoding`,
     copyLog: "Copy Diagnostic Log",
   },
   taskPhases: {
@@ -537,6 +540,24 @@ export const en: Dictionary = {
         return { title: "Export numbering needs recovery", description: "Keep existing output and check the application data." };
       case "export_target_limit":
         return { title: "Up to 500 frames per export", description: "Split longer exports into smaller batches." };
+      case "clip_profile_unsupported":
+        return { title: "This video cannot be copied as a clip", description: "Choose a Dolby Vision Profile 8.1 video in MP4 with an HDR10-compatible base layer." };
+      case "clip_mode_unsupported":
+        return { title: "This clip mode is unavailable", description: "Use stream copy to MP4 with the original video encoding." };
+      case "clip_video_only":
+        return { title: "This clip supports one video track", description: "Choose Exclude for each other track, then run preflight again." };
+      case "clip_full_index_required":
+        return { title: "Build the full index first", description: "The index provides the actual frames at both clip boundaries." };
+      case "clip_boundary_unsafe":
+        return { title: "This range is unsafe for stream copy", description: "Start on an IDR frame and end just before the next IDR or on the final frame. Both selected frames are included." };
+      case "clip_range_limit":
+        return { title: "The range is too long", description: "Choose up to 60 seconds and 2,048 frames." };
+      case "clip_excluded_tracks":
+        return { title: "Export only the selected video track", description: "The tracks marked Exclude will be left out of the MP4." };
+      case "clip_excluded_chapters":
+        return { title: "Omit source chapters", description: "The exported MP4 will not contain chapters." };
+      case "clip_verification_failed":
+        return { title: "Clip verification failed", description: "The staged clip did not match the source packets, timing, color, or decoded frames. Check the task log or try another range." };
       case "export_unavailable":
         return { title: "Export unavailable", description: "This development build supports opening media, frame navigation, and preview." };
       case "directory_too_large":
