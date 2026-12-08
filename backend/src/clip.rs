@@ -10,9 +10,13 @@ use serde_json::Value;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread;
 
 const MAX_FRAMES: usize = 2048;
 const MAX_SECONDS: i128 = 60;
+const MIN_PARALLEL_FRAMES: usize = 120;
+const MAX_PARALLEL_PIXELS: u64 = 1920 * 1080;
 
 #[derive(Serialize)]
 pub(crate) struct Range {
@@ -30,6 +34,7 @@ pub(crate) struct Selection {
     next: Option<i64>,
     timescale: u32,
     seek: String,
+    parallel_decode: bool,
 }
 
 #[derive(Deserialize)]
@@ -119,10 +124,8 @@ impl Selection {
                 "Choose at most 60 seconds and 2048 frames.",
             ));
         }
-        let ticks = index.frames()[first - 1..last]
-            .iter()
-            .map(pts)
-            .collect::<Result<Vec<_>>>()?;
+        let frames = &index.frames()[first - 1..last];
+        let ticks = frames.iter().map(pts).collect::<Result<Vec<_>>>()?;
         if ticks.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err(unsafe_boundary());
         }
@@ -142,6 +145,17 @@ impl Selection {
             next,
             timescale,
             seek,
+            parallel_decode: frames.len() >= MIN_PARALLEL_FRAMES
+                && frames.iter().all(|frame| {
+                    frame
+                        .width
+                        .zip(frame.height)
+                        .is_some_and(|(width, height)| {
+                            width > 0
+                                && height > 0
+                                && u64::from(width) * u64::from(height) <= MAX_PARALLEL_PIXELS
+                        })
+                }),
         })
     }
 }
@@ -289,7 +303,7 @@ impl Clip {
         source: &MediaSource,
         stream: u32,
         stage: &Stage,
-        cancel: &Cancellation,
+        cancel: &Arc<Cancellation>,
         verifying: impl FnOnce(),
     ) -> Result<PathBuf> {
         let path = stage.clip_path();
@@ -378,16 +392,46 @@ impl Clip {
             {
                 return Err(verification_failed());
             }
-            let reference = decoded(
-                tools,
-                &source.identity.path,
-                stream,
-                selected,
-                true,
-                cancel,
-                &mut commands,
-            )?;
-            let copy = decoded(tools, &path, 0, selected, false, cancel, &mut commands)?;
+            let source_decode =
+                |threads, cancel: &Cancellation, commands: &mut Vec<CommandRecord>| {
+                    decoded(
+                        tools,
+                        (&source.identity.path, stream),
+                        selected,
+                        true,
+                        threads,
+                        cancel,
+                        commands,
+                    )
+                };
+            let staged_decode =
+                |threads, cancel: &Cancellation, commands: &mut Vec<CommandRecord>| {
+                    decoded(
+                        tools,
+                        (&path, 0),
+                        selected,
+                        false,
+                        threads,
+                        cancel,
+                        commands,
+                    )
+                };
+            let use_parallel = selected.parallel_decode
+                && thread::available_parallelism().is_ok_and(|cores| cores.get() >= 4);
+            let (reference, copy) = if use_parallel {
+                // Keep the original four decoder threads split across two jobs.
+                decode_parallel(
+                    cancel,
+                    &mut commands,
+                    |token, records| source_decode(2, token, records),
+                    |token, records| staged_decode(2, token, records),
+                )?
+            } else {
+                (
+                    source_decode(4, cancel, &mut commands)?,
+                    staged_decode(4, cancel, &mut commands)?,
+                )
+            };
             if copy.len() != selected.range.count
                 || reference.len() != copy.len()
                 || reference.iter().zip(&copy).zip(&selected.ticks).any(
@@ -560,17 +604,55 @@ struct Decoded {
     hash: String,
 }
 
+fn decode_parallel(
+    cancel: &Arc<Cancellation>,
+    commands: &mut Vec<CommandRecord>,
+    reference: impl FnOnce(&Cancellation, &mut Vec<CommandRecord>) -> Result<Vec<Decoded>> + Send,
+    copy: impl FnOnce(&Cancellation, &mut Vec<CommandRecord>) -> Result<Vec<Decoded>>,
+) -> Result<(Vec<Decoded>, Vec<Decoded>)> {
+    let token = Cancellation::child(cancel);
+    let mut reference_commands = Vec::new();
+    let mut copy_commands = Vec::new();
+    let pair = thread::scope(|scope| {
+        let reference = thread::Builder::new()
+            .name("clip-reference".into())
+            .spawn_scoped(scope, || {
+                let result = reference(&token, &mut reference_commands);
+                if result.is_err() {
+                    token.cancel();
+                }
+                result
+            })?;
+        let copy = copy(&token, &mut copy_commands);
+        if copy.is_err() {
+            token.cancel();
+        }
+        let reference = reference
+            .join()
+            .unwrap_or_else(|_| Err(verification_failed()));
+        Ok::<_, Failure>((reference, copy))
+    });
+    commands.extend(reference_commands);
+    commands.extend(copy_commands);
+    cancel.check()?;
+    match pair? {
+        (Ok(reference), Ok(copy)) => Ok((reference, copy)),
+        (Err(reference), Err(copy)) if reference.code == "cancelled" => Err(copy),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+    }
+}
+
 fn decoded(
     tools: &Tools,
-    path: &Path,
-    stream: u32,
+    (path, stream): (&Path, u32),
     selection: &Selection,
     reference: bool,
+    threads: usize,
     cancel: &Cancellation,
     commands: &mut Vec<CommandRecord>,
 ) -> Result<Vec<Decoded>> {
     let base = format!("1/{}", selection.timescale);
-    let mut arguments = decoder_args(4);
+    let mut arguments = decoder_args(threads);
     arguments.extend(args(&[
         "-nostdin",
         "-xerror",
@@ -638,6 +720,42 @@ mod tests {
     use super::*;
     use crate::{DurationSource, TimeBase, TimestampSource};
     use std::io::Cursor;
+    use std::time::{Duration, Instant};
+
+    fn wait_for_cancel(token: &Cancellation, _: &mut Vec<CommandRecord>) -> Result<Vec<Decoded>> {
+        let started = Instant::now();
+        loop {
+            token.check()?;
+            assert!(started.elapsed() < Duration::from_secs(3));
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn parallel_decode_stops_the_other_side_and_preserves_its_failure() {
+        let user = Arc::new(Cancellation::default());
+        let mut commands = Vec::new();
+        let fail = |_: &Cancellation, _: &mut Vec<CommandRecord>| Err(verification_failed());
+        for attempt in [
+            decode_parallel(&user, &mut commands, wait_for_cancel, fail),
+            decode_parallel(&user, &mut commands, fail, wait_for_cancel),
+        ] {
+            assert!(matches!(attempt, Err(error) if error.code == "clip_verification_failed"));
+        }
+        assert!(user.check().is_ok());
+    }
+
+    #[test]
+    fn cancelling_the_export_stops_both_decoders() {
+        let user = Arc::new(Cancellation::default());
+        let mut commands = Vec::new();
+        let result = decode_parallel(&user, &mut commands, wait_for_cancel, |token, _| {
+            user.cancel();
+            token.check()?;
+            Ok(Vec::new())
+        });
+        assert!(matches!(result, Err(error) if error.code == "cancelled"));
+    }
 
     #[test]
     fn checks_the_coded_idr_not_just_the_container_key_flag() {

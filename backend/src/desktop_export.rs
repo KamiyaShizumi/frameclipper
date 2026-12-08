@@ -388,7 +388,7 @@ impl Execution {
         id: &str,
         tools: Tools,
         plan: &Prepared,
-        cancel: &Cancellation,
+        cancel: &Arc<Cancellation>,
     ) -> Result<()> {
         let stage = Stage::create(&root.join("temp"), id)?;
         let (format, targets) = match &plan.selection {

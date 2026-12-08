@@ -7,7 +7,10 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,15 +18,30 @@ const STDERR_LIMIT: usize = 32 * 1024;
 pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
-pub struct Cancellation(AtomicBool);
+pub struct Cancellation {
+    cancelled: AtomicBool,
+    parent: Option<Arc<Self>>,
+}
 
 impl Cancellation {
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn child(parent: &Arc<Self>) -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            parent: Some(Arc::clone(parent)),
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+            || self.parent.as_deref().is_some_and(Self::is_cancelled)
     }
 
     pub(crate) fn check(&self) -> Result<()> {
-        if self.0.load(Ordering::Acquire) {
+        if self.is_cancelled() {
             return Err(Failure::new("cancelled", "The operation was cancelled."));
         }
         Ok(())
