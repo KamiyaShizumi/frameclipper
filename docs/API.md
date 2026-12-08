@@ -46,7 +46,9 @@ Rust 库的 `Tools::native_raw_frame` 接收源快照、索引、目标帧号和
 
 `startExport` 校验当前计划、源及用户确认，然后分配一个后台任务。`getTask`、`listTasks` 与 `cancelTask` 提供进度、结果和取消。写入前会独立解码并验证暂存产物。单个文件组提交期间暂停取消。失败或中断保留已确认发布的文件，任务记录包含待检查的路径。重试在当前会话重新预检，重新确认后分配新序号。
 
-当前 RAW 支持 `yuv420p` 和 `yuv420p10le`，不改变有效像素样本。伴随 JSON 有原生平面规格、源帧时间、静态色彩和可探测的 HDR 字段，以及可用性说明。Dolby Vision 原始动态负载不随 RAW 图像保存。SDR PNG 按确认使用 8 位或 16 位 RGB，保持存储尺寸。导出时独立解码 PNG 并与按同等颜色转换得到的原始缓冲核对。HDR PNG 拒绝导出。固定 FFmpeg 的 PNG 编码器会写错 `mDCV`，显示用 PNG 保留 `cICP` 和 `cLLI`，省略该错误块。
+当前 RAW 支持 `yuv420p` 和 `yuv420p10le`，保持原生 YUV 采样。伴随 JSON 记录布局、源帧时间、色彩和可探测的 HDR 字段。PNG 保持存储尺寸。SDR PNG 使用 8 位或 16 位 RGB。HDR PNG 接受已核实的 10 位限幅 BT.2020/PQ 基本层，输出 16 位全幅 RGB，继续使用 PQ 传递函数。导出时以解码后的 PNG 样本与独立转换缓冲核对。HDR PNG 用逐帧元数据生成标准 `mDCV` 和 `cLLI`，验证长度、数值、`cICP` 与 CRC，源帧缺少的可选静态字段保持缺失。显示用 PNG 保留 `cICP` 和 `cLLI` 并省略固定 FFmpeg 写错的 `mDCV`。[W3C PNG Third Edition](https://www.w3.org/TR/png/)
+
+Dolby Vision 仅在源流声明原始 RPU 且能确认 HEVC 长度前缀和唯一匹配访问单元时归档。PTS 绑定原始压缩包和已验证的呈现帧。若存在 RPU，`<图像文件名>.rpu` 存储四字节 Annex B 起始码和完整的单个 type 62 NAL，原始 NAL 字节及防竞争码保持原样。封装前缀从包中的长度转成起始码。JSON 报告源 Profile、Level、基本层兼容 ID、访问单元 PTS 和 DTS、字节数与 SHA-256。确认缺失的帧只记录缺失状态。图像、JSON 和 RPU 同组提交，同名冲突分配新序号。RPU 伴随件供归档和后续处理，增强层视频（包含 Profile 7 FEL）和 Dolby Vision 播放或渲染在此格式范围之外。HDR PNG 仅接受内含 HDR10 兼容基本层的已识别 Dolby Vision Profile 7（兼容 ID 6）或 Profile 8.1（兼容 ID 1）。[Dolby Vision bitstream profiles](https://ott.dolby.com/OnDelKits/Dolby_Vision_Online_Delivery_Kit/v1/Documentation/Specs/Visio_Profiles/help_files/topics/c_dovi_profiles_public.html)
 
 SDR PPM（P6）和 PAM（P7）以无压缩 RGB 写入保留尺寸的 8 位或 16 位像素。预检确认 RGB 转换及缺少色彩标记等元数据。后端检查完整头部与像素字节数，并独立解码核对每个输出。HDR 源使用 RAW。
 

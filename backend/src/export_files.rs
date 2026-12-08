@@ -128,6 +128,9 @@ impl Stage {
             "frame.pam",
             "frame.raw",
             "frame.raw.json",
+            "frame.raw.rpu",
+            "frame.png.json",
+            "frame.png.rpu",
         ] {
             match fs::remove_file(self.root.join(name)) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),

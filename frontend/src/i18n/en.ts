@@ -502,7 +502,15 @@ export const en: Dictionary = {
       case "still_frame_number_pending":
         return { title: "Frame number needs verification", description: "Build the full index for this video and run preflight again." };
       case "hdr_png_unavailable":
-        return { title: "PNG export supports SDR in this build", description: "The encoder cannot reliably write HDR mastering metadata. Choose Native pixels and RAW." };
+        return { title: "This HDR signal cannot be exported as PNG", description: "HDR PNG requires a verified 10-bit BT.2020/PQ base layer. Choose Native Pixels and RAW for this source." };
+      case "hdr_png_metadata_unconfirmed":
+        return { title: "The HDR labels could not be verified", description: "The selected frame did not provide the expected color signal or valid static metadata. Choose Native Pixels and RAW." };
+      case "still_hdr_png_base_layer":
+        return { title: "Confirm 16-bit HDR PNG", description: "The BT.2020/PQ base layer becomes full-range RGB. Available static HDR metadata is checked against the source. The image does not apply Dolby Vision rendering." };
+      case "dovi_rpu_unconfirmed":
+        return { title: "The Dolby Vision RPU could not be matched", description: "The export requires one confirmed HEVC access unit at the selected frame’s PTS. Check the source’s container and time stamps, or choose another frame." };
+      case "still_dovi_sidecar":
+        return { title: "Archive the original Dolby Vision RPU", description: "When the frame carries an RPU, its original NAL bytes are saved in a matching .rpu file. JSON records the source profile, time and SHA-256. Enhancement-layer video and Dolby Vision playback are outside this still export." };
       case "still_format_unavailable":
         return { title: "Format unavailable", description: "Choose native RAW or a supported SDR PNG, PPM, or PAM combination." };
       case "still_sdr_only":
@@ -514,7 +522,7 @@ export const en: Dictionary = {
       case "still_png_metadata_limits":
         return { title: "Confirm PNG metadata limits", description: "Rotation, interlacing and video-specific metadata may be omitted. The exported pixels keep their original orientation and field layout." };
       case "still_raw_metadata_limits":
-        return { title: "Confirm RAW metadata limits", description: "RAW keeps the native samples. The JSON sidecar records available color, static HDR and frame information. Dynamic metadata payloads such as Dolby Vision are omitted." };
+        return { title: "Confirm RAW metadata limits", description: "RAW keeps the native samples. Its JSON records available color, static HDR and frame information. Dolby Vision RPU archiving is listed separately when available." };
       case "output_unavailable":
         return { title: "Output directory unavailable", description: "Choose an existing local directory and try again." };
       case "export_busy":

@@ -839,7 +839,15 @@ export const zhCN: Dictionary = {
       case "still_frame_number_pending":
         return { title: "还需确认全片帧号", description: "先为当前视频建立完整索引，再重新预检。" };
       case "hdr_png_unavailable":
-        return { title: "此版本的 PNG 导出仅支持 SDR", description: "当前编码器无法可靠写入 HDR 母版数据。请选择原生像素和 RAW。" };
+        return { title: "此 HDR 信号无法导出为 PNG", description: "HDR PNG 需要已验证的 10 位 BT.2020/PQ 基本层。此来源请选择原生像素和 RAW。" };
+      case "hdr_png_metadata_unconfirmed":
+        return { title: "无法核实 HDR 标记", description: "选中帧的色彩信号或静态 HDR 数据无法核实。请选择原生像素和 RAW。" };
+      case "still_hdr_png_base_layer":
+        return { title: "确认导出 16 位 HDR PNG", description: "BT.2020/PQ 基本层会转换为全幅 RGB，并核对可用的 HDR 静态数据。这张图像不执行 Dolby Vision 渲染。" };
+      case "dovi_rpu_unconfirmed":
+        return { title: "无法匹配 Dolby Vision RPU", description: "导出要求在选中帧的 PTS 处确认唯一的 HEVC 访问单元。请检查源封装和时间戳，或选择其他帧。" };
+      case "still_dovi_sidecar":
+        return { title: "归档原始 Dolby Vision RPU", description: "帧内有 RPU 时，同名 .rpu 文件保存原始 NAL 字节。JSON 记录源 Profile、时间和 SHA-256。此静帧导出不包含增强层视频或 Dolby Vision 播放。" };
       case "still_format_unavailable":
         return { title: "此格式尚未开放", description: "可用组合为原生 RAW 和符合条件的 SDR PNG、PPM、PAM。" };
       case "still_sdr_only":
@@ -851,7 +859,7 @@ export const zhCN: Dictionary = {
       case "still_png_metadata_limits":
         return { title: "确认 PNG 元数据范围", description: "旋转、交错扫描和视频专用元数据可能无法写入。当前导出不会旋转或去隔行。" };
       case "still_raw_metadata_limits":
-        return { title: "确认 RAW 元数据范围", description: "RAW 保留原生样本。伴随 JSON 记录可读取的色彩、HDR 静态和源帧信息。Dolby Vision 等动态元数据的原始负载不保留。" };
+        return { title: "确认 RAW 元数据范围", description: "RAW 保留原生样本。伴随 JSON 记录可读取的色彩、HDR 静态和源帧信息。可用的 Dolby Vision RPU 归档会单独列出。" };
       case "output_unavailable":
         return { title: "输出目录不可用", description: "选择现有的本地目录后重试。" };
       case "export_busy":

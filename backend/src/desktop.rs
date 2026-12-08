@@ -761,11 +761,18 @@ impl Session {
             }
         }
         source.identity.recheck(cancel)?;
-        let confirmations = match format {
+        let mut confirmations = match format {
             Format::Png => vec!["still_rgb_conversion", "still_png_metadata_limits"],
             Format::Ppm | Format::Pam => vec!["still_rgb_conversion", "still_pnm_metadata_limits"],
             Format::Raw => vec!["still_raw_metadata_limits"],
         };
+        let may_archive_rpu = crate::dovi::advertised(&video.details);
+        if format == Format::Png && crate::hdr_png::pq_base_layer(&video.details) {
+            confirmations.push("still_hdr_png_base_layer");
+        }
+        if may_archive_rpu {
+            confirmations.push("still_dovi_sidecar");
+        }
         Ok(self.exports.prepare(Prepared {
             payload: payload.clone(),
             source,
@@ -775,6 +782,7 @@ impl Session {
             directory,
             source_name,
             confirmations,
+            may_archive_rpu,
         }))
     }
 

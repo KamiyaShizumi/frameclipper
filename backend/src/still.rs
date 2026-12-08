@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::export_files::Stage;
+use crate::hdr_png::{HdrChunks, pq_base_layer};
 use crate::media::{PreviewPosition, parse_hash};
 use crate::process::fingerprint;
 use crate::{
@@ -36,7 +37,7 @@ impl Format {
     }
 
     pub(crate) fn validate_color(self, details: &Value) -> Result<()> {
-        if self != Self::Raw && hdr(details) {
+        if self != Self::Raw && hdr(details) && !(self == Self::Png && pq_base_layer(details)) {
             return Err(if self == Self::Png {
                 hdr_unavailable()
             } else {
@@ -53,6 +54,11 @@ impl Format {
 pub(crate) struct Target {
     pub(crate) frame: Frame,
     pub(crate) position: PreviewPosition,
+}
+
+pub(crate) struct StillPixels {
+    pub(crate) format: &'static str,
+    pub(crate) pq: bool,
 }
 
 pub(crate) struct StillInput<'a> {
@@ -91,17 +97,61 @@ impl StillInput<'_> {
             }
             _ => None,
         };
-        if let Some(metadata) = &metadata {
-            self.format.validate_color(metadata)?;
-        }
-        let command = |muxer| {
-            self.tools
-                .still_output(self.source, self.stream, self.target, format, muxer, cancel)
+        let pq = self.format == Format::Png && pq_base_layer(&stream.details);
+        let hdr_chunks = if pq {
+            Some(HdrChunks::from_frame(metadata.as_ref().ok_or_else(
+                || {
+                    Failure::new(
+                        "hdr_png_metadata_unconfirmed",
+                        "The selected frame does not have confirmed PQ color metadata.",
+                    )
+                },
+            )?)?)
+        } else {
+            if image && metadata.as_ref().is_some_and(hdr) {
+                return Err(hdr_unavailable());
+            }
+            None
         };
-        let bytes = command(self.format.extension())?;
+        let dolby = if crate::dovi::advertised(&stream.details) {
+            let (rpu, packet) = self.tools.still_rpu(
+                self.source,
+                self.stream,
+                frame,
+                metadata.as_ref().ok_or_else(crate::dovi::unconfirmed)?,
+                time_base.ok_or_else(crate::dovi::unconfirmed)?,
+                cancel,
+            )?;
+            let record = crate::dovi::record(&stream.details, &packet, rpu.as_deref());
+            Some((rpu, record))
+        } else {
+            if metadata
+                .as_ref()
+                .is_some_and(crate::dovi::frame_reports_rpu)
+            {
+                return Err(crate::dovi::unconfirmed());
+            }
+            None
+        };
+        let command = |muxer| {
+            self.tools.still_output(
+                self.source,
+                self.stream,
+                self.target,
+                StillPixels { format, pq },
+                muxer,
+                cancel,
+            )
+        };
+        let mut bytes = command(self.format.extension())?;
         let bits = if layout.sample_bits == 8 { 8 } else { 16 };
         match self.format {
-            Format::Png => verify_png(&bytes, &layout, bits)?,
+            Format::Png => {
+                verify_png(&bytes, &layout, bits, pq)?;
+                if let Some(hdr_chunks) = hdr_chunks {
+                    bytes = hdr_chunks.repair(&bytes)?;
+                }
+            }
             Format::Ppm | Format::Pam => verify_pnm(self.format, &bytes, &layout, bits)?,
             Format::Raw => {}
         }
@@ -133,23 +183,45 @@ impl StillInput<'_> {
                 "The output samples differ from independently decoded reference samples.",
             ));
         }
-        if image {
-            return Ok(vec![path]);
+        let mut paths = vec![path];
+        let mut meta = if !image {
+            raw_metadata(
+                self.source,
+                stream,
+                frame,
+                time_base,
+                &layout,
+                metadata,
+                actual.1,
+            )
+        } else if dolby.is_some() {
+            json!({"version":1,"format":self.format.extension(),"frame":frame,
+                "stream_index":self.stream,"time_base":time_base,"frame_properties":metadata,
+                "output":{"width":layout.width,"height":layout.height,"sample_bits":bits,
+                    "color_signal": if pq {"bt2020_pq_rgb_full"} else {"rgb"}, "decoded_samples_sha256":actual.1}})
+        } else {
+            return Ok(paths);
+        };
+        let prefix = format!("frame.{}", self.format.extension());
+        if let Some((rpu, record)) = dolby {
+            meta["dynamic_metadata_payload_preserved"] = json!(rpu.is_some());
+            meta["dolby_vision_rpu"] = record;
+            if let Some(rpu) = rpu {
+                let binary = self.stage.write(&format!("{prefix}.rpu"), &rpu)?;
+                let digest = fingerprint(&mut std::fs::File::open(&binary)?, Some(cancel))?;
+                if digest.bytes as usize != rpu.len()
+                    || meta["dolby_vision_rpu"]["sha256"] != digest.sha256
+                {
+                    return Err(crate::dovi::unconfirmed());
+                }
+                paths.push(binary);
+            }
         }
-        let meta = raw_metadata(
-            self.source,
-            stream,
-            frame,
-            time_base,
-            &layout,
-            metadata,
-            actual.1,
-        );
-        let sidecar = self.stage.write(
-            "frame.raw.json",
+        paths.push(self.stage.write(
+            &format!("{prefix}.json"),
             &serde_json::to_vec_pretty(&meta).map_err(io::Error::other)?,
-        )?;
-        Ok(vec![path, sidecar])
+        )?);
+        Ok(paths)
     }
 }
 
@@ -216,7 +288,7 @@ pub(crate) fn hdr(details: &Value) -> bool {
 fn hdr_unavailable() -> Failure {
     Failure::new(
         "hdr_png_unavailable",
-        "HDR PNG metadata cannot be preserved reliably by the bundled encoder. Choose native RAW.",
+        "HDR PNG requires a confirmed limited-range BT.2020/PQ 10-bit base layer. Choose native RAW for this source.",
     )
 }
 
@@ -240,7 +312,7 @@ fn verify_pnm(format: Format, bytes: &[u8], layout: &RawLayout, bits: u8) -> Res
     Ok(())
 }
 
-fn verify_png(bytes: &[u8], layout: &RawLayout, bits: u8) -> Result<()> {
+fn verify_png(bytes: &[u8], layout: &RawLayout, bits: u8, pq: bool) -> Result<()> {
     let invalid = || {
         Failure::new(
             "still_output_invalid",
@@ -263,8 +335,8 @@ fn verify_png(bytes: &[u8], layout: &RawLayout, bits: u8) -> Result<()> {
             .filter(|&end| end <= bytes.len())
             .ok_or_else(invalid)?;
         match &header[4..] {
-            b"mDCV" | b"cLLI" => return Err(hdr_unavailable()),
-            b"cICP" if length == 4 && matches!(bytes[offset + 9], 16 | 18) => {
+            b"mDCV" | b"cLLI" if !pq => return Err(hdr_unavailable()),
+            b"cICP" if !pq && length == 4 && matches!(bytes[offset + 9], 16 | 18) => {
                 return Err(hdr_unavailable());
             }
             b"IEND" if length == 0 && end == bytes.len() => return Ok(()),

@@ -702,11 +702,12 @@ impl Tools {
         source: &MediaSource,
         stream: u32,
         target: &crate::still::Target,
-        format: &str,
+        pixels: crate::still::StillPixels,
         muxer: &str,
         cancel: &Cancellation,
     ) -> Result<Vec<u8>> {
         let video = Self::video_stream(source, stream)?;
+        let format = pixels.format;
         let guard = guard_source_read(&source.identity.path);
         source.identity.recheck(cancel)?;
         let mut arguments = frame_input_args(
@@ -717,7 +718,9 @@ impl Tools {
         );
         let mut filter = frame_filter(&mut arguments, target.position, target.frame.number)?;
         let rgb = format.starts_with("rgb");
-        if rgb {
+        if pixels.pq {
+            filter.push_str(",scale=iw:ih:in_color_matrix=bt2020:in_range=tv:out_range=pc,format=rgb48be,setparams=range=full:color_primaries=bt2020:color_trc=smpte2084:colorspace=gbr");
+        } else if rgb {
             filter.push_str(",scale=iw:ih,format=");
             filter.push_str(format);
         }
@@ -892,6 +895,140 @@ impl Tools {
         Ok(found)
     }
 
+    pub(crate) fn still_rpu(
+        &self,
+        source: &MediaSource,
+        stream: u32,
+        frame: &Frame,
+        metadata: &Value,
+        base: TimeBase,
+        cancel: &Cancellation,
+    ) -> Result<(Option<Vec<u8>>, Value)> {
+        let pts = frame
+            .pts
+            .filter(|pts| Some(*pts) == frame.presentation_tick && pts.unsigned_abs() <= (1 << 53))
+            .ok_or_else(crate::dovi::unconfirmed)?;
+        let micros = media_micros(pts, base).ok_or_else(crate::dovi::unconfirmed)?;
+        let start = micros.saturating_sub(4_000_000).max(0);
+        let end = micros.saturating_add(2_000_000);
+        let interval = format!("{}%{}", display_micros(start), display_micros(end));
+        let guard = guard_source_read(&source.identity.path);
+        source.identity.recheck(cancel)?;
+        let mut probe = input_args();
+        probe.extend(args(&[
+            "-select_streams",
+            &stream.to_string(),
+            "-read_intervals",
+            &interval,
+            "-show_packets",
+            "-show_entries",
+            "packet=pts,dts,size",
+            "-of",
+            "json",
+            "-i",
+        ]));
+        probe.push(source.identity.path.as_os_str().to_owned());
+        let mut commands = Vec::new();
+        let result = (|| {
+            let text = self.execute_text(&self.ffprobe, &probe, cancel, &mut commands)?;
+            check_diagnostics(&commands)?;
+            let packets: Value = serde_json::from_str(&text).map_err(std::io::Error::other)?;
+            let mut candidates = packets["packets"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|packet| packet["pts"].as_i64() == Some(pts));
+            let packet = candidates
+                .next()
+                .filter(|_| candidates.next().is_none())
+                .ok_or_else(crate::dovi::unconfirmed)?;
+            let size = packet["size"]
+                .as_str()
+                .and_then(|value| value.parse::<usize>().ok())
+                .ok_or_else(crate::dovi::unconfirmed)?;
+            let mut config_probe = input_args();
+            config_probe.extend(args(&[
+                "-select_streams",
+                &stream.to_string(),
+                "-show_streams",
+                "-show_data",
+                "-show_entries",
+                "stream=extradata,extradata_size",
+                "-of",
+                "json",
+                "-i",
+            ]));
+            config_probe.push(source.identity.path.as_os_str().to_owned());
+            let config: Value = serde_json::from_str(&self.execute_text(
+                &self.ffprobe,
+                &config_probe,
+                cancel,
+                &mut commands,
+            )?)
+            .map_err(std::io::Error::other)?;
+            let length_size = crate::dovi::length_size(&config["streams"][0])?;
+
+            let mut arguments = input_args();
+            arguments.extend(args(&[
+                "-nostdin",
+                "-xerror",
+                "-copyts",
+                "-copytb",
+                "1",
+                "-seek_timestamp",
+                "1",
+                "-noaccurate_seek",
+                "-ss",
+                &display_micros(start),
+                "-t",
+                "8",
+                "-i",
+            ]));
+            arguments.push(source.identity.path.as_os_str().to_owned());
+            let filter = format!("noise=amount=0:drop=not(eq(pts\\,{pts}))");
+            arguments.extend(args(&[
+                "-map",
+                &format!("0:{stream}"),
+                "-c:v",
+                "copy",
+                "-bsf:v",
+                &filter,
+                "-f",
+                "data",
+                "pipe:1",
+            ]));
+            let bytes = run(
+                &self.ffmpeg,
+                &self.temp,
+                &arguments,
+                cancel,
+                RunLimit::Deadline(PROBE_TIMEOUT),
+                |reader| {
+                    const MAX_ACCESS_UNIT: u64 = 24 * 1024 * 1024;
+                    let mut bytes = Vec::new();
+                    reader.take(MAX_ACCESS_UNIT + 1).read_to_end(&mut bytes)?;
+                    if bytes.len() as u64 > MAX_ACCESS_UNIT {
+                        return Err(crate::dovi::unconfirmed());
+                    }
+                    Ok(bytes)
+                },
+                &mut commands,
+            )?;
+            check_diagnostics(&commands)?;
+            if bytes.len() != size {
+                return Err(crate::dovi::unconfirmed());
+            }
+            let rpu = crate::dovi::from_access_unit(
+                &bytes,
+                length_size,
+                crate::dovi::frame_reports_rpu(metadata),
+            )?;
+            source.identity.finish_read(guard, cancel)?;
+            Ok((rpu, packet.clone()))
+        })();
+        result.map_err(|error: Failure| error.with_commands(commands))
+    }
+
     fn execute_text(
         &self,
         executable: &Path,
@@ -941,6 +1078,14 @@ fn native_frame_args(
     ]));
     arguments.push(format!("+{pixel_format}").into());
     arguments
+}
+
+fn media_micros(pts: i64, base: TimeBase) -> Option<i64> {
+    i64::try_from(
+        (i128::from(pts) * i128::from(base.numerator) * 1_000_000)
+            .div_euclid(i128::from(base.denominator)),
+    )
+    .ok()
 }
 
 fn frame_filter(

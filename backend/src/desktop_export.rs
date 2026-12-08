@@ -29,6 +29,7 @@ pub(crate) struct Prepared {
     pub(crate) directory: PathBuf,
     pub(crate) source_name: String,
     pub(crate) confirmations: Vec<&'static str>,
+    pub(crate) may_archive_rpu: bool,
 }
 
 struct Task {
@@ -92,7 +93,10 @@ impl Exports {
             prepared.format.extension()
         );
         let mut names = vec![main.clone()];
-        if prepared.format == Format::Raw {
+        if prepared.may_archive_rpu {
+            names.push(format!("{main}.rpu"));
+        }
+        if prepared.format == Format::Raw || prepared.may_archive_rpu {
             names.push(format!("{main}.json"));
         }
         let value = json!({
@@ -352,18 +356,26 @@ impl Execution {
                     ));
                 }
                 let number = reserve(root)?;
-                let name = format!(
-                    "{}.{}.{}.{}",
-                    plan.source_name,
-                    target.frame.number,
-                    number,
-                    plan.format.extension()
-                );
-                let mut names = vec![plan.directory.join(&name)];
-                if staged.len() == 2 {
-                    names.push(plan.directory.join(format!("{name}.json")));
-                }
-                let pairs: Vec<_> = staged.iter().cloned().zip(names).collect();
+                let stem = format!("{}.{}.{}", plan.source_name, target.frame.number, number);
+                let pairs = staged
+                    .iter()
+                    .map(|path| {
+                        let suffix = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .and_then(|name| name.strip_prefix("frame."))
+                            .ok_or_else(|| {
+                                Failure::new(
+                                    "output_sequence_invalid",
+                                    "The staged filename is invalid.",
+                                )
+                            })?;
+                        Ok((
+                            path.clone(),
+                            plan.directory.join(format!("{stem}.{suffix}")),
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
                 // Persist the intended final names before an output can appear.
                 {
                     let mut value = self.snapshot.lock().unwrap();

@@ -10,6 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter, sleep
+from zlib import crc32
 
 
 class MediaService:
@@ -54,6 +55,27 @@ class MediaService:
 def file_hash(path):
     with path.open("rb") as source:
         return file_digest(source, "sha256").hexdigest()
+
+
+def png_color(path):
+    png = path.read_bytes()
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    chunks = {}
+    offset = 8
+    while offset < len(png):
+        length, name = struct.unpack_from(">I4s", png, offset)
+        begin = offset + 8
+        data = png[begin:begin + length]
+        assert len(data) == length
+        assert crc32(name + data) == struct.unpack_from(">I", png, begin + length)[0]
+        if name in (b"IHDR", b"cICP", b"mDCV", b"cLLI"):
+            assert name not in chunks
+            chunks[name] = data
+        offset = begin + length + 4
+        if name == b"IEND":
+            assert not length and offset == len(png)
+            return chunks
+    raise AssertionError("PNG has no IEND")
 
 
 def verify_on_demand(service, fixture, work):
@@ -182,13 +204,12 @@ def verify_export(service, fixture, work, tools, env):
     hdr = work / "ten-bit-hdr.mkv"
     subprocess.run([tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                     "testsrc2=size=96x64:rate=8:duration=4,format=yuv420p10le,"
-                    "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
+                    "setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
                     "-c:v", "ffv1", "-threads:v", "1",
                     "-color_primaries", "bt2020", "-colorspace", "bt2020nc", "-color_trc", "smpte2084", hdr],
                    check=True, cwd=work, env=env, timeout=15)
     source = service.call("openMedia", path=str(hdr))
     common.update(source=source["source"])
-    service.call("planExport", error="hdr_png_unavailable", **common, mode="lossless_image", format="png")
     service.call("planExport", error="still_sdr_only", **common, mode="lossless_image", format="pam")
     service.call("planExport", error="still_format_unavailable", **common, mode="lossless_image", format="jxl")
     conflict_sidecar = output / f"{hdr.name}.1.3.raw.json"
@@ -207,6 +228,29 @@ def verify_export(service, fixture, work, tools, env):
     assert cancelled["progress"]["completed"] < len(many)
     retry = service.call("retryTask", task_id=cancelled["task_id"])
     assert retry["plan_id"] != pending["plan_id"] and retry["status"] == "needs_confirmation"
+    hdr_png, = map(Path, wait_for(start(get_plan("lossless_image", "png")), "succeeded")["result"]["output_paths"])
+    hdr_chunks = png_color(hdr_png)
+    assert hdr_chunks[b"IHDR"][8:10] == bytes([16, 2])
+    assert hdr_chunks[b"cICP"] == bytes([9, 16, 0, 1])
+    assert not {b"mDCV", b"cLLI"} & hdr_chunks.keys()
+    pq_scale = "scale=iw:ih:in_color_matrix=bt2020:in_range=limited:out_range=full"
+    assert decode(hdr_png, "rgb48be") == decode(hdr, "rgb48be", pq_scale)
+    mastered = work / "mastered-pq.mkv"
+    subprocess.run([tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=96x64:rate=8:duration=1,format=yuv420p10le", "-c:v", "libx265",
+                    "-pix_fmt", "yuv420p10le", "-preset", "ultrafast", "-x265-params",
+                    "pools=1:frame-threads=1:log-level=error:colorprim=bt2020:transfer=smpte2084:"
+                    "colormatrix=bt2020nc:range=limited:hdr10=1:repeat-headers=1:"
+                    "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):"
+                    "max-cll=1445,475", mastered], check=True, cwd=work, env=env, timeout=20)
+    common.update(source=service.call("openMedia", path=str(mastered))["source"])
+    mastered_png, = map(Path, wait_for(start(get_plan("lossless_image", "png")), "succeeded")["result"]["output_paths"])
+    expected_mastering = struct.pack(">8H2I", 34000, 16000, 13250, 34500, 7500, 3000, 15635, 16450, 10000000, 1)
+    mastered_chunks = png_color(mastered_png)
+    assert mastered_chunks[b"mDCV"] == expected_mastering
+    assert mastered_chunks[b"cLLI"] == struct.pack(">2I", 14450000, 4750000)
+    assert mastered_chunks[b"cICP"] == bytes([9, 16, 0, 1])
+    assert decode(mastered_png, "rgb48be") == decode(mastered, "rgb48be", pq_scale)
     sdr = work / "ten-bit-sdr.mkv"
     subprocess.run([tools / "ffmpeg.exe", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
                     "testsrc2=size=96x64:rate=8:duration=1,format=yuv420p10le,"
@@ -224,7 +268,8 @@ def verify_export(service, fixture, work, tools, env):
     for file_format, magic in (("ppm", b"P6\n"), ("pam", b"P7\n")):
         verify_portable(fixture, file_format, "rgb24", magic)
     assert all(not filename.name.endswith(".next") for filename in output.iterdir())
-    return dict(png_matches_reference=True, raw_10bit_matches_reference=True, hdr_png_blocked=True,
+    return dict(png_matches_reference=True, raw_10bit_matches_reference=True, hdr_png_missing_static_omitted=True,
+                hdr_png_static_crc_and_pixels=True,
                 approval_required=True, collision_safe=True, cancelled=True, retry_replans=True,
                 png_16bit_matches_reference=True, portable_formats_8bit_and_16bit=True)
 
