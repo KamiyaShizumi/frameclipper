@@ -461,7 +461,7 @@ fn parse_optional<T: std::str::FromStr>(value: &str) -> Result<Option<T>> {
     })
 }
 
-fn shared_label(pool: &mut HashSet<Arc<str>>, value: &str) -> Arc<str> {
+pub(crate) fn shared_label(pool: &mut HashSet<Arc<str>>, value: &str) -> Arc<str> {
     if let Some(label) = pool.get(value) {
         return Arc::clone(label);
     }

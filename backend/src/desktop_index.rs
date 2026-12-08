@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::full_index_cache::{FullIndexCache, encode_frames};
+use crate::index_cache::IndexCache;
 use crate::{Cancellation, Failure, Frame, FrameIndex, MediaSource, Result, Tools};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -68,7 +70,12 @@ pub(crate) struct ProgressiveIndex {
 }
 
 impl ProgressiveIndex {
-    pub(crate) fn start(tools: Tools, source: Arc<MediaSource>, stream: u32) -> Result<Self> {
+    pub(crate) fn start(
+        tools: Tools,
+        source: Arc<MediaSource>,
+        stream: u32,
+        cache: IndexCache,
+    ) -> Result<Self> {
         Tools::video_stream(&source, stream)?;
         let state = Arc::new(Mutex::new(ScanState::default()));
         let cancellation = Arc::new(Cancellation::default());
@@ -77,18 +84,18 @@ impl ProgressiveIndex {
         let worker = thread::Builder::new()
             .name("frame-index".into())
             .spawn(move || {
-                let result = tools.scan_index(&source, stream, &token, true, |frame, percent| {
-                    worker_state.lock().unwrap().append(frame, percent);
-                });
+                let result = full_index(
+                    &tools,
+                    &source,
+                    stream,
+                    &cache,
+                    &token,
+                    &worker_state,
+                    |_, _| {},
+                );
                 let mut state = worker_state.lock().unwrap();
                 match result {
-                    Ok(complete) => {
-                        let frames = std::mem::take(&mut state.frames);
-                        match Tools::finish_index(&source, stream, frames, complete) {
-                            Ok(index) => state.ready = Some(index),
-                            Err(error) => state.failure = Some(error.code),
-                        }
-                    }
+                    Ok(index) => state.ready = Some(index),
                     Err(error) if error.code == "cancelled" => state.stopped = true,
                     Err(error) => state.failure = Some(error.code),
                 }
@@ -108,6 +115,34 @@ impl ProgressiveIndex {
     pub(crate) fn stop_requested(&self) -> bool {
         self.cancellation.check().is_err()
     }
+}
+
+pub(crate) fn full_index(
+    tools: &Tools,
+    source: &MediaSource,
+    stream: u32,
+    cache: &IndexCache,
+    cancel: &Cancellation,
+    state: &Mutex<ScanState>,
+    mut progress: impl FnMut(usize, Option<u8>) + Send,
+) -> Result<FrameIndex> {
+    let mut cached = FullIndexCache::new(cache, source, stream)?;
+    if let Some(entry) = cached.as_mut()
+        && let Some(frames) = entry.load(cancel)?
+    {
+        return Tools::finish_index(source, stream, frames, true);
+    }
+    let complete = tools.scan_index(source, stream, cancel, true, |frame, percent| {
+        let number = frame.number;
+        state.lock().unwrap().append(frame, percent);
+        progress(number, percent);
+    })?;
+    if complete && let Some(entry) = cached.as_mut() {
+        entry.save(|| encode_frames(&state.lock().unwrap().frames), cancel)?;
+    }
+    cancel.check()?;
+    let frames = std::mem::take(&mut state.lock().unwrap().frames);
+    Tools::finish_index(source, stream, frames, complete)
 }
 
 impl Drop for ProgressiveIndex {

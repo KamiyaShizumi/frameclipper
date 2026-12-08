@@ -2,7 +2,7 @@
 
 use crate::demand::{Address, DemandContext, DemandState, unconfirmed};
 use crate::desktop_export::{Approval, Exports, Prepared, Selection};
-use crate::desktop_index::ProgressiveIndex;
+use crate::desktop_index::{ProgressiveIndex, ScanState, full_index};
 use crate::export_files;
 use crate::index_cache::{CACHE_BYTES, IndexCache};
 use crate::media::PreviewPosition;
@@ -16,6 +16,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
 
 const MAX_REQUEST: usize = 64 * 1024;
 const PAGE_SIZE: usize = 2000;
@@ -578,6 +579,7 @@ impl Session {
                 self.tools.clone(),
                 Arc::clone(&source),
                 stream,
+                self.index_cache.clone(),
             )?);
         }
         let state = self
@@ -927,11 +929,22 @@ impl Session {
             .is_none_or(|index| index.stream_index != stream)
         {
             progress(0, None);
-            self.index =
-                Some(
-                    self.tools
-                        .index_with_progress(source, stream, cancel, Some(progress))?,
-                );
+            let mut last_sent = None::<Instant>;
+            let report = |frames, percent| {
+                if last_sent.is_none_or(|time| time.elapsed() >= Duration::from_millis(250)) {
+                    progress(frames, percent);
+                    last_sent = Some(Instant::now());
+                }
+            };
+            self.index = Some(full_index(
+                &self.tools,
+                source,
+                stream,
+                &self.index_cache,
+                cancel,
+                &Mutex::new(ScanState::default()),
+                report,
+            )?);
         } else if let Err(error) = source.identity.recheck_metadata() {
             self.index = None;
             return Err(error);

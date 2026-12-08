@@ -8,6 +8,7 @@ mod desktop_export;
 mod desktop_index;
 mod dovi;
 mod export_files;
+mod full_index_cache;
 mod hdr_png;
 mod index;
 mod index_cache;

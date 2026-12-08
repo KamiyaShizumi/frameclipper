@@ -331,6 +331,17 @@ impl Tools {
             .ok_or_else(|| Failure::new("video_stream_required", "Select a timed video stream."))
     }
 
+    pub(crate) fn index_tool_signature(
+        stream: &Stream,
+    ) -> (&'static str, &'static str, &'static str, usize) {
+        (
+            VERSION,
+            FFMPEG_SHA256,
+            FFPROBE_SHA256,
+            index_threads(stream, true),
+        )
+    }
+
     pub(crate) fn finish_index(
         source: &MediaSource,
         stream_index: u32,
