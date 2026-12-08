@@ -303,7 +303,9 @@ impl Clip {
             add_seek(&mut arguments, selected, false);
             arguments.extend(args(&["-i"]));
             arguments.push(source.identity.path.as_os_str().to_owned());
-            arguments.extend(args(&["-map", &format!("0:{stream}")]));
+            // A duration limit can admit packets from the next GOP in decode
+            // order. Cap video at the already verified packet count.
+            arguments.extend(args(&["-map", &format!("0:{stream}"), "-frames:v", &count]));
             if let Some(audio) = &self.audio {
                 let ticks = i128::from(selected.end - selected.ticks[0]);
                 let scale = i128::from(selected.timescale);
@@ -312,13 +314,14 @@ impl Clip {
                 arguments.extend(args(&[
                     "-map",
                     &format!("0:{}", audio.index()),
+                    // Seeking a reordered video can also return earlier AAC.
+                    "-copypriorss:a",
+                    "0",
                     "-t",
                     &display_micros(micros),
                     "-movie_timescale",
                     &audio.rate().to_string(),
                 ]));
-            } else {
-                arguments.extend(args(&["-frames:v", &count]));
             }
             arguments.extend(args(&[
                 "-c",
