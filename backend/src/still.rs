@@ -133,15 +133,50 @@ impl StillInput<'_> {
             }
             None
         };
-        let command = |muxer| {
+        let decode = |target: &Target, muxer| {
             self.tools.still_output(
                 self.source,
                 self.stream,
-                self.target,
+                target,
                 StillPixels { format, pq },
                 muxer,
                 cancel,
             )
+        };
+        let mut recovered = None;
+        let mut command = |muxer| {
+            if let Some(target) = &recovered {
+                return decode(target, muxer);
+            }
+            decode(self.target, muxer).or_else(|first| {
+                if first.code != "media_decode_reported_error" {
+                    return Err(first);
+                }
+                let PreviewPosition::Timestamp {
+                    start_us: Some(start_us),
+                    time_base,
+                    pts,
+                } = self.target.position
+                else {
+                    return Err(first);
+                };
+                // An earlier seek can supply the references needed by an open GOP.
+                let target = Target {
+                    frame: frame.clone(),
+                    position: PreviewPosition::Timestamp {
+                        start_us: Some(start_us.saturating_sub(3_000_000))
+                            .filter(|&start| start > 0),
+                        time_base,
+                        pts,
+                    },
+                };
+                let bytes = decode(&target, muxer).map_err(|mut error| {
+                    error.commands.splice(..0, first.commands);
+                    error
+                })?;
+                recovered = Some(target);
+                Ok(bytes)
+            })
         };
         let mut bytes = command(self.format.extension())?;
         let bits = if layout.sample_bits == 8 { 8 } else { 16 };
