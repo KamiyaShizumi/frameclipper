@@ -152,23 +152,13 @@ impl StillInput<'_> {
                 if first.code != "media_decode_reported_error" {
                     return Err(first);
                 }
-                let PreviewPosition::Timestamp {
-                    start_us: Some(start_us),
-                    time_base,
-                    pts,
-                } = self.target.position
-                else {
+                let Some(position) = self.target.position.earlier_seek() else {
                     return Err(first);
                 };
                 // An earlier seek can supply the references needed by an open GOP.
                 let target = Target {
                     frame: frame.clone(),
-                    position: PreviewPosition::Timestamp {
-                        start_us: Some(start_us.saturating_sub(3_000_000))
-                            .filter(|&start| start > 0),
-                        time_base,
-                        pts,
-                    },
+                    position,
                 };
                 let bytes = decode(&target, muxer).map_err(|mut error| {
                     error.commands.splice(..0, first.commands);

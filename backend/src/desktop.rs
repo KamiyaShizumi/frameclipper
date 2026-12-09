@@ -5,7 +5,7 @@ use crate::desktop_export::{Approval, Exports, Prepared, Selection};
 use crate::desktop_index::{ProgressiveIndex, ScanState, full_index};
 use crate::export_files;
 use crate::index_cache::{CACHE_BYTES, IndexCache};
-use crate::media::PreviewPosition;
+use crate::media::{PreviewPosition, indexed_seek};
 use crate::source::{FingerprintScope, local_path, runtime_temp};
 use crate::still::{Format, Target};
 use crate::{Cancellation, Failure, FrameIndex, MediaSource, PreviewQuality, Result, Tools};
@@ -296,6 +296,16 @@ impl Session {
                 let target = typed::<Address>(&payload["target"])?;
                 let use_mode = payload["use_index_mode"].as_bool() == Some(true);
                 let on_demand = use_mode && self.on_demand(key.stream_index);
+                let first_pending = use_mode
+                    && !on_demand
+                    && matches!(target, Address::Frame { number: 1 })
+                    && self.progressive_index.as_ref().is_some_and(|job| {
+                        if job.stream != key.stream_index {
+                            return false;
+                        }
+                        let state = job.state.lock().unwrap();
+                        state.ready.is_none() && state.frames.is_empty() && !state.stopped
+                    });
                 let supplementary = use_mode
                     && match target {
                         Address::Relative { .. } | Address::Last => true,
@@ -307,8 +317,15 @@ impl Session {
                         }
                         Address::Frame { .. } => false,
                     };
-                if on_demand || supplementary {
-                    return self.preview_on_demand(&key, request, target, quality, cancel);
+                if on_demand || supplementary || first_pending {
+                    return self.preview_on_demand(
+                        &key,
+                        request,
+                        target,
+                        quality,
+                        cancel,
+                        first_pending,
+                    );
                 }
                 let (frame, preview) = if let Some(job) = self
                     .progressive_index
@@ -316,9 +333,9 @@ impl Session {
                     .filter(|job| job.stream == key.stream_index)
                 {
                     let source = self.media_for(&key.source)?;
-                    let frame = {
+                    let (frame, position) = {
                         let state = job.state.lock().unwrap();
-                        match target {
+                        let frame = match target {
                             Address::Frame { number } => state.frame(number)?,
                             Address::Time { text } => {
                                 state.check()?;
@@ -333,15 +350,51 @@ impl Session {
                                     .clone()
                             }
                             _ => return Err(invalid()),
-                        }
+                        };
+                        let position = state
+                            .ready
+                            .as_ref()
+                            .filter(|index| {
+                                use_mode
+                                    && index.complete
+                                    && frame.pts.is_some_and(|pts| pts.unsigned_abs() <= (1 << 53))
+                            })
+                            .map_or(PreviewPosition::Ordinal, |index| {
+                                indexed_seek(index, &frame)
+                            });
+                        (frame, position)
                     };
-                    let preview = self.tools.preview_indexed_frame(
-                        source,
-                        key.stream_index,
-                        &frame,
-                        quality,
-                        cancel,
-                    )?;
+                    let render = |position| {
+                        self.tools.preview_at_position(
+                            source,
+                            key.stream_index,
+                            &frame,
+                            quality,
+                            cancel,
+                            position,
+                        )
+                    };
+                    let retryable = |failure: &Failure| {
+                        matches!(
+                            failure.code,
+                            "media_decode_reported_error"
+                                | "preview_output_invalid"
+                                | "tool_failed"
+                        )
+                    };
+                    let preview = render(position).or_else(|error| {
+                        if !retryable(&error) || matches!(position, PreviewPosition::Ordinal) {
+                            return Err(error);
+                        }
+                        if let Some(earlier) = position.earlier_seek() {
+                            match render(earlier) {
+                                Ok(preview) => return Ok(preview),
+                                Err(error) if !retryable(&error) => return Err(error),
+                                Err(_) => {}
+                            }
+                        }
+                        render(PreviewPosition::Ordinal)
+                    })?;
                     (frame, preview)
                 } else {
                     let (tools, source, index) =
@@ -425,6 +478,7 @@ impl Session {
         target: Address,
         quality: PreviewQuality,
         cancel: &Cancellation,
+        fresh_first: bool,
     ) -> Result<Reply> {
         let source = Arc::clone(self.media_for(&key.source)?);
         let progress = |frames| {
@@ -474,11 +528,15 @@ impl Session {
             let absolute = Some(frame.number);
             (frame, preview, origin, absolute, false, true)
         } else {
-            let selected = self.demand.locate(
-                &cx,
-                target,
-                request.payload["wider"].as_bool() == Some(true),
-            )?;
+            let selected = if fresh_first {
+                self.demand.fresh_first(&cx)?
+            } else {
+                self.demand.locate(
+                    &cx,
+                    target,
+                    request.payload["wider"].as_bool() == Some(true),
+                )?
+            };
             let frame = selected.frame()?;
             let position = selected.render_position()?;
             let render = |position| {
@@ -668,30 +726,9 @@ impl Session {
                 }
                 _ => return None,
             };
-            let mut position = PreviewPosition::Ordinal;
-            if frame.number > 120
-                && let (Some(pts), Some(base)) = (frame.pts, index.time_base)
-                && frame.presentation_tick == Some(pts)
-                && index
-                    .frames()
-                    .iter()
-                    .filter(|entry| entry.pts == Some(pts))
-                    .count()
-                    == 1
-                && let Ok(micros) = i64::try_from(
-                    (i128::from(pts) * i128::from(base.numerator) * 1_000_000)
-                        .div_euclid(i128::from(base.denominator)),
-                )
-            {
-                position = PreviewPosition::Timestamp {
-                    start_us: Some(micros.saturating_sub(4_000_000)).filter(|&time| time > 0),
-                    time_base: base,
-                    pts,
-                };
-            }
             Some(Target {
                 frame: frame.clone(),
-                position,
+                position: indexed_seek(index, frame),
             })
         };
         let mut numbers = HashSet::new();

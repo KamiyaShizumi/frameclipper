@@ -298,6 +298,15 @@ impl DemandState {
         }
     }
 
+    pub(crate) fn fresh_first(&mut self, cx: &DemandContext<'_>) -> Result<DemandSelection> {
+        self.use_source(cx)?;
+        Ok(DemandSelection {
+            window: self.scan_head(cx)?,
+            position: 0,
+            cache_hit: false,
+        })
+    }
+
     fn stored(&mut self, cx: &DemandContext<'_>, label: &str) -> Option<Arc<Window>> {
         if let Some((_, window)) = self.windows.iter().find(|(key, _)| key == label) {
             return Some(Arc::clone(window));
@@ -354,6 +363,10 @@ impl DemandState {
         if let Some(window) = self.stored(cx, "head") {
             return Ok((window, true));
         }
+        Ok((self.scan_head(cx)?, false))
+    }
+
+    fn scan_head(&mut self, cx: &DemandContext<'_>) -> Result<Arc<Window>> {
         let window = Arc::new(self.scan(
             cx,
             ScanSlice {
@@ -371,7 +384,7 @@ impl DemandState {
             },
         )?);
         self.save(cx, "head", Arc::clone(&window));
-        Ok((window, false))
+        Ok(window)
     }
 
     fn ordinal(&mut self, cx: &DemandContext<'_>, number: usize) -> Result<DemandSelection> {

@@ -51,6 +51,24 @@ pub(crate) enum PreviewPosition {
     },
 }
 
+impl PreviewPosition {
+    pub(crate) fn earlier_seek(self) -> Option<Self> {
+        let Self::Timestamp {
+            start_us: Some(start_us),
+            time_base,
+            pts,
+        } = self
+        else {
+            return None;
+        };
+        Some(Self::Timestamp {
+            start_us: Some(start_us.saturating_sub(3_000_000)).filter(|&start| start > 0),
+            time_base,
+            pts,
+        })
+    }
+}
+
 pub(crate) fn display_micros(micros: i64) -> String {
     let magnitude = micros.unsigned_abs();
     let sign = if micros < 0 { "-" } else { "" };
@@ -1144,6 +1162,28 @@ fn media_micros(pts: i64, base: TimeBase) -> Option<i64> {
             .div_euclid(i128::from(base.denominator)),
     )
     .ok()
+}
+
+pub(crate) fn indexed_seek(index: &FrameIndex, frame: &Frame) -> PreviewPosition {
+    if frame.number > 120
+        && let (Some(pts), Some(time_base)) = (frame.pts, index.time_base)
+        && frame.presentation_tick == Some(pts)
+        && index
+            .frames()
+            .iter()
+            .filter(|entry| entry.pts == Some(pts))
+            .count()
+            == 1
+        && let Some(micros) = media_micros(pts, time_base)
+    {
+        PreviewPosition::Timestamp {
+            start_us: Some(micros.saturating_sub(4_000_000)).filter(|&time| time > 0),
+            time_base,
+            pts,
+        }
+    } else {
+        PreviewPosition::Ordinal
+    }
 }
 
 fn frame_filter(

@@ -412,11 +412,22 @@ export function App({
       const stream = { source: source.source, stream_index: streamIndex };
       const stopIndex = () => { void transport.cancelIndex?.(stream).catch(() => {}); };
       options.signal?.addEventListener("abort", stopIndex, { once: true });
+      const showFirst = () => {
+        options.onProgress?.({ phase: "preview", frames: 0, percent: null });
+        return requestFramePreview(source, streamIndex, { kind: "frame", number: 1 }, quality);
+      };
       try {
-        const deadline = performance.now() + 120_000;
+        const started = performance.now();
+        let tryEarlyPreview = transport.mode === "live";
         let page = await loadIndexPage(source, streamIndex, 1, options);
         while (page.indexing && !page.frames.length && !options.signal?.aborted) {
-          if (performance.now() >= deadline) {
+          const elapsed = performance.now() - started;
+          if (tryEarlyPreview && elapsed >= 750) {
+            tryEarlyPreview = false;
+            if (!await showFirst() || options.signal?.aborted) return;
+            options.onProgress?.({ phase: "indexing", frames: 0, percent: null });
+          }
+          if (elapsed >= 120_000) {
             stopIndex();
             throw { code: "rpc_timeout", details: { method: "getIndex" } };
           }
@@ -425,8 +436,7 @@ export function App({
           page = await loadIndexPage(source, streamIndex, 1, options);
         }
         if (options.signal?.aborted || (!page.on_demand && !page.frames.length)) return;
-        options.onProgress?.({ phase: "preview", frames: 0, percent: null });
-        await requestFramePreview(source, streamIndex, { kind: "frame", number: 1 }, quality);
+        await showFirst();
       } finally {
         options.signal?.removeEventListener("abort", stopIndex);
       }
@@ -553,7 +563,8 @@ export function App({
     media, shownIndexFrames, transport]);
 
   const currentFrameNumber = preview?.frame.number ?? null;
-  const demandNavigation = indexPage?.on_demand === true || preview?.frame.number === null;
+  const demandNavigation = indexPage?.on_demand === true || preview?.frame.number === null
+    || (indexPage?.status === "partial" && indexPage.indexed_through === 0);
 
   const handleStep = useCallback(
     async (delta: number) => {
