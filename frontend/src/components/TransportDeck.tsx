@@ -9,7 +9,7 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import { STEP_GEARS, type PreviewFrame, type IndexPage, type StepGear } from "../core/contract.ts";
+import { STEP_GEARS, type PreviewFrame, type IndexPage, type StepGear, type TimeBase } from "../core/contract.ts";
 import { formatRelativeTime } from "../core/time.ts";
 import { useI18n } from "../i18n/index.tsx";
 import { FcBadge, FcButton, FcSegmented } from "./ui/index.ts";
@@ -17,6 +17,8 @@ import { FcBadge, FcButton, FcSegmented } from "./ui/index.ts";
 export interface TransportDeckProps {
   index: IndexPage | null;
   currentFrame: PreviewFrame | null;
+  originTick: string | null;
+  timeBase: TimeBase | null;
   showExportMarkers: boolean;
   stepGear: StepGear;
   onSelectGear: (gear: StepGear) => void;
@@ -45,6 +47,8 @@ const GEAR_KEYS: Record<StepGear, string> = {
 export function TransportDeck({
   index,
   currentFrame,
+  originTick,
+  timeBase,
   showExportMarkers,
   stepGear,
   onSelectGear,
@@ -62,10 +66,7 @@ export function TransportDeck({
   const { t } = useI18n();
   const hasMedia = Boolean(index && currentFrame);
 
-  const relTime =
-    index && currentFrame
-      ? formatRelativeTime(currentFrame.presentation_tick, index.origin_tick, index.time_base, precision)
-      : null;
+  const relTime = formatRelativeTime(currentFrame?.presentation_tick ?? null, originTick, timeBase, precision);
 
   const totalLabel =
     !index
@@ -94,9 +95,9 @@ export function TransportDeck({
             {t.transport.frameCounter}:{" "}
             <strong>{currentFrame ? currentFrame.number === null ? t.indexOptions.pendingOrdinal : `#${currentFrame.number}` : "--"}</strong> / {totalLabel}
           </span>
-          {currentFrame?.pts && index?.time_base && (
+          {currentFrame?.pts && timeBase && (
             <span className="fc-mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-              {t.transport.ptsLabel} {currentFrame.pts} ({index.time_base.numerator}/{index.time_base.denominator})
+              {t.transport.ptsLabel} {currentFrame.pts} ({timeBase.numerator}/{timeBase.denominator})
             </span>
           )}
         </div>

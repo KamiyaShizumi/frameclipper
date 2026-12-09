@@ -1093,6 +1093,8 @@ export function App({
             <TransportDeck
               index={indexPage}
               currentFrame={preview?.frame ?? null}
+              originTick={originTick ?? null}
+              timeBase={timeBase ?? null}
               showExportMarkers
               stepGear={stepGear}
               onSelectGear={setStepGear}

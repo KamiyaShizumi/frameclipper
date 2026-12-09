@@ -20,6 +20,42 @@ async function openTheaterViaPicker(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Frame Clipper frontend integration against mock transport", () => {
+  it("keeps the confirmed preview time when a background index still has no origin", async () => {
+    const user = userEvent.setup();
+    const mock = createMockTransport();
+    const timeBase = { numerator: 1, denominator: 1000 };
+    const getIndex = vi.fn<FrontendTransport["getIndex"]>(async (request) => ({
+      ...await mock.getIndex(request),
+      status: "partial",
+      indexing: true,
+      origin_tick: null,
+      time_base: timeBase,
+      indexed_through: 0,
+      frame_count: null,
+      frames: [],
+    }));
+    const transport: FrontendTransport = {
+      ...mock,
+      mode: "live",
+      getIndex,
+      async requestPreview(request) {
+        const result = await mock.requestPreview(request);
+        return {
+          ...result,
+          origin_tick: "42",
+          time_base: timeBase,
+          frame: { ...result.frame, presentation_tick: "42", pts: "42" },
+        };
+      },
+    };
+    render(<App transport={transport} />);
+    await openTheaterViaPicker(user);
+    const clock = await screen.findByText("00:00:00.000", {}, { timeout: 3000 });
+    const previousReads = getIndex.mock.calls.length;
+    await waitFor(() => expect(getIndex.mock.calls.length).toBeGreaterThan(previousReads));
+    expect(clock).toHaveTextContent("00:00:00.000");
+  });
+
   it("opens media via self-drawn picker, switches video streams, steps gears without moving frame, and switches language", async () => {
     const user = userEvent.setup();
     const mock = createMockTransport({ partialIndex: true });
