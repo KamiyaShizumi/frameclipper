@@ -13,6 +13,7 @@ const SECOND_US: i64 = 1_000_000;
 const HEAD_FRAMES: usize = 12;
 const WINDOW_FRAMES: usize = 4096;
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(17);
+const TAIL_CACHE_LABEL: &str = "tail-checked";
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -199,6 +200,29 @@ fn estimated_end(source: &MediaSource, stream: &Stream, origin_nanos: i128) -> O
         .or_else(|| duration(&stream.details["tags"]["DURATION"]))
         .filter(|&end| end > origin_nanos)
         .or_else(|| duration(&source.format["duration"]).map(|duration| origin_nanos + duration))
+}
+
+fn declared_video_end(stream: &Stream, origin: i64, base: TimeBase) -> Option<i128> {
+    if let Some(duration) = stream.details["duration_ts"]
+        .as_i64()
+        .filter(|&ticks| ticks > 0)
+    {
+        let start = stream.details["start_pts"].as_i64().unwrap_or(origin);
+        return Some(tick_nanos(i128::from(start) + i128::from(duration), base));
+    }
+    stream.details["tags"]["DURATION"]
+        .as_str()
+        .and_then(|value| time_nanos(value).ok())
+        .filter(|&end| end > tick_nanos(i128::from(origin), base))
+}
+
+fn reaches_video_end(frame: &Frame, base: TimeBase, declared_end: i128) -> bool {
+    frame
+        .presentation_tick
+        .zip(frame.duration_tick)
+        .is_some_and(|(pts, duration)| {
+            tick_nanos(i128::from(pts) + i128::from(duration), base) >= declared_end
+        })
 }
 
 impl DemandState {
@@ -575,7 +599,10 @@ impl DemandState {
     }
 
     fn tail(&mut self, cx: &DemandContext<'_>, wider: bool) -> Result<DemandSelection> {
-        if !wider && let Some(window) = self.stored(cx, "tail").filter(|window| window.coverage.eof)
+        if !wider
+            && let Some(window) = self
+                .stored(cx, TAIL_CACHE_LABEL)
+                .filter(|window| window.coverage.eof)
         {
             let position = window.index.frames().len() - 1;
             return Ok(DemandSelection {
@@ -585,7 +612,17 @@ impl DemandState {
             });
         }
         let (head, cache_hit) = self.head(cx)?;
-        if head.coverage.eof {
+        let stream = Tools::video_stream(cx.source, cx.stream)?;
+        let timing = head.coverage.origin_tick.zip(stream.time_base);
+        let declared_end = timing.and_then(|(origin, base)| {
+            declared_video_end(stream, origin, base).map(|end| (end, base))
+        });
+        let ends_early = |window: &Window| {
+            declared_end.is_some_and(|(end, base)| {
+                !reaches_video_end(window.index.frames().last().unwrap(), base, end)
+            })
+        };
+        if head.coverage.eof && !ends_early(&head) {
             let position = head.index.frames().len() - 1;
             return Ok(DemandSelection {
                 window: head,
@@ -593,38 +630,56 @@ impl DemandState {
                 cache_hit,
             });
         }
-        let stream = Tools::video_stream(cx.source, cx.stream)?;
-        let base = stream.time_base.ok_or_else(unconfirmed)?;
-        let origin = head.coverage.origin_tick.ok_or_else(unconfirmed)?;
+        let (origin, base) = timing.ok_or_else(unconfirmed)?;
         let end = estimated_end(cx.source, stream, tick_nanos(i128::from(origin), base))
             .and_then(|end| i64::try_from(end.div_euclid(1000)).ok())
             .ok_or_else(unconfirmed)?;
         let depths: &[i64] = if wider { &[15, 35, 75] } else { &[0, 3, 6, 9] };
+        let mut can_retry = true;
         for depth in depths {
             let start_us = Some(end.saturating_sub(depth * SECOND_US)).filter(|&time| time > 0);
-            match self.scan(
-                cx,
-                ScanSlice {
-                    start_us,
-                    end_us: None,
-                    limit: WINDOW_FRAMES,
-                    retain: WINDOW_FRAMES,
-                    timeout: Some(LOCAL_TIMEOUT),
-                },
-                Coverage {
-                    start_us,
-                    origin_tick: Some(origin),
-                    first_absolute: start_us.is_none().then_some(1),
-                    eof: false,
-                },
-            ) {
+            let scan = || {
+                self.scan(
+                    cx,
+                    ScanSlice {
+                        start_us,
+                        end_us: None,
+                        limit: WINDOW_FRAMES,
+                        retain: WINDOW_FRAMES,
+                        timeout: Some(LOCAL_TIMEOUT),
+                    },
+                    Coverage {
+                        start_us,
+                        origin_tick: Some(origin),
+                        first_absolute: start_us.is_none().then_some(1),
+                        eof: false,
+                    },
+                )
+            };
+            let mut attempt = scan();
+            // A seek can return success with no frames or stop before the video end.
+            // Retry a suspect scan once without caching its unconfirmed EOF.
+            if can_retry
+                && (attempt
+                    .as_ref()
+                    .is_ok_and(|window| window.coverage.eof && ends_early(window))
+                    || (*depth > 0
+                        && attempt
+                            .as_ref()
+                            .is_err_and(|error| error.code == "no_decoded_frames")))
+            {
+                can_retry = false;
+                attempt = scan();
+            }
+            match attempt {
                 Ok(window)
                     if window.coverage.eof
+                        && !ends_early(&window)
                         && (start_us.is_none() || window.index.frames().len() > 1) =>
                 {
                     let window = Arc::new(window);
                     let position = window.index.frames().len() - 1;
-                    self.save(cx, "tail", Arc::clone(&window));
+                    self.save(cx, TAIL_CACHE_LABEL, Arc::clone(&window));
                     return Ok(DemandSelection {
                         window,
                         position,
@@ -655,4 +710,38 @@ fn offset_position(window: &Window, time: &str, offset: i32) -> Result<usize> {
         .checked_add_signed(offset as isize)
         .filter(|position| *position < window.index.frames().len())
         .ok_or_else(unconfirmed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DurationSource, TimestampSource};
+
+    #[test]
+    fn a_truncated_tail_does_not_reach_the_declared_video_end() {
+        let base = TimeBase {
+            numerator: 1,
+            denominator: 1000,
+        };
+        let mut frame = Frame {
+            number: 9,
+            pts: Some(8458),
+            dts: None,
+            presentation_tick: Some(8458),
+            duration_tick: Some(42),
+            timestamp_source: TimestampSource::PresentationTimestamp,
+            duration_source: DurationSource::DecodedFrame,
+            keyframe_candidate: None,
+            picture_type: None,
+            width: None,
+            height: None,
+            pixel_format: None,
+        };
+        let end = 16_000_000_000;
+        assert!(!reaches_video_end(&frame, base, end));
+        frame.presentation_tick = Some(15_958);
+        assert!(reaches_video_end(&frame, base, end));
+        frame.duration_tick = None;
+        assert!(!reaches_video_end(&frame, base, end));
+    }
 }
