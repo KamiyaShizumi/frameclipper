@@ -48,6 +48,8 @@ export function mergeTaskSnapshot(
     return tasks;
   }
   const logLine = `[seq ${incoming.sequence}] phase=${incoming.phase}${
+    incoming.verification_step ? ` step=${incoming.verification_step}` : ""
+  }${
     incoming.progress
       ? ` progress=${incoming.progress.completed}/${incoming.progress.total ?? "?"} ${incoming.progress.unit}`
       : ""

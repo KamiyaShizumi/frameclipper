@@ -9,11 +9,11 @@ use crate::{Cancellation, CommandRecord, Failure, Frame, FrameIndex, MediaSource
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_FRAMES: usize = 2048;
 const MAX_SECONDS: i128 = 60;
@@ -21,6 +21,15 @@ const MIN_PARALLEL_FRAMES: usize = 120;
 const MAX_PARALLEL_PIXELS: u64 = 1920 * 1080;
 const UHD_PIXEL_RATE_ALLOWANCE: u64 = 32_000_000;
 const MAX_UHD_VERIFY_SECONDS: u64 = 600;
+const HASH_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+
+pub(crate) enum ClipVerification {
+    Packets,
+    Reference,
+    Frames(usize),
+    Audio,
+}
 
 #[derive(Serialize)]
 pub(crate) struct Range {
@@ -322,7 +331,7 @@ impl Clip {
         stream: u32,
         stage: &Stage,
         cancel: &Arc<Cancellation>,
-        verifying: impl FnOnce(),
+        report: impl Fn(ClipVerification) + Sync,
     ) -> Result<PathBuf> {
         let path = stage.clip_path();
         let mut commands = Vec::new();
@@ -380,7 +389,7 @@ impl Clip {
             arguments.extend(args(&["-f", "mp4"]));
             arguments.push(path.as_os_str().to_owned());
             tools.clip_command(false, &arguments, cancel, &mut commands)?;
-            verifying();
+            report(ClipVerification::Packets);
             let output = probe(
                 tools,
                 &path,
@@ -410,60 +419,57 @@ impl Clip {
             {
                 return Err(verification_failed());
             }
+            let comparison = PixelComparison {
+                ticks: &selected.ticks,
+                state: Mutex::new(ComparisonState::default()),
+                report: &report,
+            };
             let source_decode =
                 |threads, cancel: &Cancellation, commands: &mut Vec<CommandRecord>| {
                     decoded(
                         tools,
-                        (&source.identity.path, stream),
+                        (&source.identity.path, stream, true),
                         selected,
-                        true,
                         threads,
                         cancel,
                         commands,
+                        &comparison,
                     )
                 };
             let staged_decode =
                 |threads, cancel: &Cancellation, commands: &mut Vec<CommandRecord>| {
                     decoded(
                         tools,
-                        (&path, 0),
+                        (&path, 0, false),
                         selected,
-                        false,
                         threads,
                         cancel,
                         commands,
+                        &comparison,
                     )
                 };
             let use_parallel = selected.parallel_decode
                 && thread::available_parallelism().is_ok_and(|cores| cores.get() >= 4);
-            let (reference, copy) = if use_parallel {
+            if use_parallel {
                 // Keep the original four decoder threads split across two jobs.
+                report(ClipVerification::Frames(0));
                 decode_parallel(
                     cancel,
                     &mut commands,
                     |token, records| source_decode(2, token, records),
                     |token, records| staged_decode(2, token, records),
-                )?
+                )?;
             } else {
-                (
-                    source_decode(4, cancel, &mut commands)?,
-                    staged_decode(4, cancel, &mut commands)?,
-                )
-            };
-            if copy.len() != selected.range.count
-                || reference.len() != copy.len()
-                || reference.iter().zip(&copy).zip(&selected.ticks).any(
-                    |((source, frame), &tick)| {
-                        source.pts != tick
-                            || frame.pts != tick - start
-                            || source.bytes != frame.bytes
-                            || source.hash != frame.hash
-                    },
-                )
-            {
-                return Err(verification_failed());
+                report(ClipVerification::Reference);
+                source_decode(4, cancel, &mut commands)?;
+                report(ClipVerification::Frames(0));
+                staged_decode(4, cancel, &mut commands)?;
             }
+            cancel.check()?;
+            comparison.finish()?;
+            report(ClipVerification::Frames(selected.range.count));
             if let Some(audio) = &self.audio {
+                report(ClipVerification::Audio);
                 verify_audio_inventory(tools, &path, cancel, &mut commands)?;
                 audio.verify(tools, &source.identity.path, &path, cancel, &mut commands)?;
             }
@@ -622,12 +628,70 @@ struct Decoded {
     hash: String,
 }
 
+#[derive(Default)]
+struct ComparisonState {
+    source: Vec<Decoded>,
+    output: Vec<Decoded>,
+    matched: usize,
+    last_report: Option<Instant>,
+}
+
+struct PixelComparison<'a> {
+    ticks: &'a [i64],
+    state: Mutex<ComparisonState>,
+    report: &'a (dyn Fn(ClipVerification) + Sync),
+}
+
+impl PixelComparison<'_> {
+    fn record(&self, reference: bool, frame: Decoded) {
+        let mut state = self.state.lock().unwrap();
+        if reference {
+            state.source.push(frame);
+        } else {
+            state.output.push(frame);
+        }
+        let next = state.matched;
+        if let (Some(&tick), Some(source), Some(output)) = (
+            self.ticks.get(next),
+            state.source.get(next),
+            state.output.get(next),
+        ) && source.pts == tick
+            && output.pts == tick - self.ticks[0]
+            && source.bytes == output.bytes
+            && source.hash == output.hash
+        {
+            state.matched += 1;
+            if state.matched < self.ticks.len()
+                && state
+                    .last_report
+                    .is_none_or(|time| time.elapsed() >= PROGRESS_INTERVAL)
+            {
+                state.last_report = Some(Instant::now());
+                (self.report)(ClipVerification::Frames(state.matched));
+            }
+        }
+    }
+
+    fn finish(&self) -> Result<()> {
+        let state = self.state.lock().unwrap();
+        let expected = self.ticks.len();
+        if state.matched == expected
+            && state.source.len() == expected
+            && state.output.len() == expected
+        {
+            Ok(())
+        } else {
+            Err(verification_failed())
+        }
+    }
+}
+
 fn decode_parallel(
     cancel: &Arc<Cancellation>,
     commands: &mut Vec<CommandRecord>,
-    reference: impl FnOnce(&Cancellation, &mut Vec<CommandRecord>) -> Result<Vec<Decoded>> + Send,
-    copy: impl FnOnce(&Cancellation, &mut Vec<CommandRecord>) -> Result<Vec<Decoded>>,
-) -> Result<(Vec<Decoded>, Vec<Decoded>)> {
+    reference: impl FnOnce(&Cancellation, &mut Vec<CommandRecord>) -> Result<()> + Send,
+    copy: impl FnOnce(&Cancellation, &mut Vec<CommandRecord>) -> Result<()>,
+) -> Result<()> {
     let token = Cancellation::child(cancel);
     let mut reference_commands = Vec::new();
     let mut copy_commands = Vec::new();
@@ -654,7 +718,7 @@ fn decode_parallel(
     commands.extend(copy_commands);
     cancel.check()?;
     match pair? {
-        (Ok(reference), Ok(copy)) => Ok((reference, copy)),
+        (Ok(()), Ok(())) => Ok(()),
         (Err(reference), Err(copy)) if reference.code == "cancelled" => Err(copy),
         (Err(error), _) | (_, Err(error)) => Err(error),
     }
@@ -662,13 +726,13 @@ fn decode_parallel(
 
 fn decoded(
     tools: &Tools,
-    (path, stream): (&Path, u32),
+    (path, stream, reference): (&Path, u32, bool),
     selection: &Selection,
-    reference: bool,
     threads: usize,
     cancel: &Cancellation,
     commands: &mut Vec<CommandRecord>,
-) -> Result<Vec<Decoded>> {
+    comparison: &PixelComparison<'_>,
+) -> Result<()> {
     let base = format!("1/{}", selection.timescale);
     let mut arguments = decoder_args(threads);
     arguments.extend(args(&[
@@ -714,27 +778,64 @@ fn decoded(
         "framehash",
         "-hash",
         "sha256",
+        "-flush_packets",
+        "1",
     ]));
-    if selection.video_verify_budget > PROBE_TIMEOUT {
-        arguments.extend(args(&["-flush_packets", "1"]));
-    }
     arguments.extend(args(&["pipe:1"]));
-    let text =
-        tools.clip_pixel_hash(&arguments, selection.video_verify_budget, cancel, commands)?;
-    text.lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            let entry: Vec<_> = line.split(',').map(str::trim).collect();
-            let [_, _, pts, _, bytes, hash] = entry.as_slice() else {
-                return Err(verification_failed());
-            };
-            Ok(Decoded {
-                pts: pts.parse().map_err(|_| verification_failed())?,
-                bytes: bytes.parse().map_err(|_| verification_failed())?,
-                hash: (*hash).to_owned(),
-            })
-        })
-        .collect()
+    tools.clip_pixel_hash(
+        &arguments,
+        selection.video_verify_budget,
+        cancel,
+        |reader| read_hashes(reader, |frame| comparison.record(reference, frame)),
+        commands,
+    )
+}
+
+fn read_hashes(reader: &mut dyn Read, mut record: impl FnMut(Decoded)) -> Result<()> {
+    let mut reader = BufReader::new(reader.take(HASH_OUTPUT_BYTES + 1));
+    let mut line = Vec::new();
+    let mut total = 0u64;
+    loop {
+        line.clear();
+        let read = reader.read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(());
+        }
+        total += read as u64;
+        if total > HASH_OUTPUT_BYTES {
+            return Err(Failure::new(
+                "tool_output_limit",
+                "Frame hash output exceeded 4 MiB.",
+            ));
+        }
+        let text = std::str::from_utf8(&line)
+            .map_err(|error| Failure::new("tool_output_invalid", error.to_string()))?
+            .trim_end_matches(['\r', '\n']);
+        if text.is_empty() || text.starts_with('#') {
+            continue;
+        }
+        let mut fields = text.split(',').map(str::trim);
+        let [
+            Some(_),
+            Some(_),
+            Some(pts),
+            Some(_),
+            Some(bytes),
+            Some(hash),
+            None,
+        ] = std::array::from_fn(|_| fields.next())
+        else {
+            return Err(verification_failed());
+        };
+        if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(verification_failed());
+        }
+        record(Decoded {
+            pts: pts.parse().map_err(|_| verification_failed())?,
+            bytes: bytes.parse().map_err(|_| verification_failed())?,
+            hash: hash.to_owned(),
+        });
+    }
 }
 
 #[cfg(test)]
@@ -742,7 +843,62 @@ mod tests {
     use super::*;
     use crate::{DurationSource, TimeBase, TimestampSource};
     use std::io::Cursor;
-    use std::time::Instant;
+
+    #[test]
+    fn comparison_counts_only_the_consecutive_matching_pairs() {
+        let counts = Mutex::new(Vec::new());
+        let report = |step| {
+            if let ClipVerification::Frames(count) = step {
+                counts.lock().unwrap().push(count);
+            }
+        };
+        let comparison = PixelComparison {
+            ticks: &[1000, 2000, 3000],
+            state: Mutex::new(ComparisonState::default()),
+            report: &report,
+        };
+        let frame = |pts, bytes| Decoded {
+            pts,
+            bytes,
+            hash: "hash".into(),
+        };
+        comparison.record(true, frame(1000, 8));
+        comparison.record(true, frame(2000, 8));
+        assert!(counts.lock().unwrap().is_empty());
+        comparison.record(false, frame(0, 8));
+        comparison.record(false, frame(1000, 9));
+        comparison.record(false, frame(2000, 8));
+        comparison.record(true, frame(3000, 8));
+        assert_eq!(*counts.lock().unwrap(), [1]);
+        assert!(comparison.finish().is_err());
+    }
+
+    #[test]
+    fn comparison_accepts_independent_decoders_and_detects_extra_frames() {
+        let comparison = PixelComparison {
+            ticks: &[120, 240, 360],
+            state: Mutex::new(ComparisonState::default()),
+            report: &|_| {},
+        };
+        let frame = |pts| Decoded {
+            pts,
+            bytes: 8,
+            hash: "hash".into(),
+        };
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                for pts in [120, 240, 360] {
+                    comparison.record(true, frame(pts));
+                }
+            });
+            for pts in [0, 120, 240] {
+                comparison.record(false, frame(pts));
+            }
+        });
+        assert!(comparison.finish().is_ok());
+        comparison.record(false, frame(360));
+        assert!(comparison.finish().is_err());
+    }
 
     #[test]
     fn only_a_sufficiently_large_uhd_clip_gets_a_longer_pixel_budget() {
@@ -773,7 +929,7 @@ mod tests {
         assert_eq!(video_verify_budget(&vec![frame; 576]), PROBE_TIMEOUT);
     }
 
-    fn wait_for_cancel(token: &Cancellation, _: &mut Vec<CommandRecord>) -> Result<Vec<Decoded>> {
+    fn wait_for_cancel(token: &Cancellation, _: &mut Vec<CommandRecord>) -> Result<()> {
         let started = Instant::now();
         loop {
             token.check()?;
@@ -803,7 +959,7 @@ mod tests {
         let result = decode_parallel(&user, &mut commands, wait_for_cancel, |token, _| {
             user.cancel();
             token.check()?;
-            Ok(Vec::new())
+            Ok(())
         });
         assert!(matches!(result, Err(error) if error.code == "cancelled"));
     }

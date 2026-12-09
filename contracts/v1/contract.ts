@@ -150,6 +150,7 @@ export interface ExportPlan {
 export type ExportApproval = { plan_id: string; revision: number; accepted_confirmation_ids: string[] };
 export type TaskPhase = "queued" | "preflight" | "awaiting_confirmation" | "running" | "verifying" |
   "committing" | "succeeded" | "failed" | "cancelled" | "interrupted";
+export type ClipVerificationStep = "video_packets" | "video_reference" | "video_frames" | "audio";
 
 export interface ExportResult {
   output_paths: string[];
@@ -169,6 +170,8 @@ export interface TaskSnapshot {
   phase: TaskPhase;
   cancellable: boolean;
   retryable?: boolean;
+  verification_step?: ClipVerificationStep | null;
+  /** Frame counts refer to matched video frames, independently of audio and final writing. */
   progress: { completed: number; total: number | null; unit: "frames" | "items" } | null;
   speed: number | null;
   eta_seconds: number | null;

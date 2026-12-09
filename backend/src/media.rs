@@ -1082,37 +1082,43 @@ impl Tools {
         Ok(text)
     }
 
-    pub(crate) fn clip_pixel_hash(
+    pub(crate) fn clip_pixel_hash<T: Send>(
         &self,
         arguments: &[OsString],
         budget: Duration,
         cancellation: &Cancellation,
+        read_hashes: impl FnOnce(&mut dyn Read) -> Result<T> + Send,
         commands: &mut Vec<CommandRecord>,
-    ) -> Result<String> {
-        if budget == PROBE_TIMEOUT {
-            return self.clip_command(false, arguments, cancellation, commands);
-        }
+    ) -> Result<T> {
         let last_write = Mutex::new(Instant::now());
-        let bytes = run(
+        let limit = if budget == PROBE_TIMEOUT {
+            RunLimit::Deadline(budget)
+        } else {
+            RunLimit::ActiveOutput {
+                absolute: budget,
+                last_write: &last_write,
+            }
+        };
+        let output = run(
             &self.ffmpeg,
             &self.temp,
             arguments,
             cancellation,
-            RunLimit::ActiveOutput {
-                absolute: budget,
-                last_write: &last_write,
-            },
+            limit,
             |reader| {
-                capture(&mut TrackedOutput {
-                    reader,
-                    last_write: &last_write,
-                })
+                if budget == PROBE_TIMEOUT {
+                    read_hashes(reader)
+                } else {
+                    read_hashes(&mut TrackedOutput {
+                        reader,
+                        last_write: &last_write,
+                    })
+                }
             },
             commands,
         )?;
         check_diagnostics(commands)?;
-        String::from_utf8(bytes)
-            .map_err(|error| Failure::new("tool_output_invalid", error.to_string()))
+        Ok(output)
     }
 }
 

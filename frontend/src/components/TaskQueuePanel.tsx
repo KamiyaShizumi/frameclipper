@@ -56,11 +56,15 @@ export function TaskQueuePanel({
             const snap = record.snapshot;
             const isTerminal = ["succeeded", "failed", "cancelled", "interrupted"].includes(snap.phase);
             const canRetry = snap.retryable !== false && ["failed", "cancelled", "interrupted"].includes(snap.phase);
+            const step = snap.phase === "verifying" ? snap.verification_step : null;
+            const label = step ? t.tasks.clipVerification[step] : t.taskPhases[snap.phase];
             const prog = snap.progress;
-            const pct =
-              prog && prog.total !== null && prog.total > 0
-                ? Math.min(100, Math.round((prog.completed / prog.total) * 100))
-                : null;
+            const total = prog?.total && prog.total > 0 ? prog.total : null;
+            const meter = total !== null && prog && step !== "audio" &&
+              !(snap.phase === "committing" && prog.unit === "frames") ? { completed: prog.completed, total } : null;
+            const frameCount = prog?.unit === "frames" && total !== null && (step === "video_frames" || step === "audio")
+              ? t.tasks.verifiedFrames(prog.completed, total) : null;
+            const pct = meter === null ? null : Math.min(100, (meter.completed / meter.total) * 100);
 
             return (
               <div
@@ -79,7 +83,7 @@ export function TaskQueuePanel({
                   <span className="fc-mono" style={{ fontSize: 12, fontWeight: 700 }}>
                     {snap.task_id} (seq #{snap.sequence})
                   </span>
-                  <FcBadge tone={phaseTone(snap.phase)}>{t.taskPhases[snap.phase]}</FcBadge>
+                  <FcBadge tone={phaseTone(snap.phase)}>{label}</FcBadge>
                 </div>
 
                 {!isTerminal && (
@@ -87,34 +91,26 @@ export function TaskQueuePanel({
                     <div
                       className="fc-progress"
                       role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={pct === null ? undefined : 100}
-                      aria-valuenow={pct ?? undefined}
-                      aria-label={t.taskPhases[snap.phase]}
+                      aria-valuemin={meter ? 0 : undefined}
+                      aria-valuemax={meter?.total}
+                      aria-valuenow={meter?.completed}
+                      aria-valuetext={step === "video_frames" ? frameCount ?? undefined : undefined}
+                      aria-label={label}
                     >
                       <div
                         className={`fc-progress__fill ${pct === null ? "fc-progress__fill--indeterminate" : ""}`.trim()}
                         style={pct !== null ? { width: `${pct}%` } : undefined}
                       />
                     </div>
-                    <div
+                    {(meter || frameCount || snap.speed !== null || snap.eta_seconds !== null) && <div
                       className="fc-mono"
                       style={{ fontSize: 11, color: "var(--ink-muted)", marginTop: 3, display: "flex", gap: 10 }}
                     >
-                      <span>
-                        {prog
-                          ? prog.total === null
-                            ? `${t.tasks.progressUnknown} (${prog.completed} ${prog.unit})`
-                            : `${prog.completed} / ${prog.total} ${prog.unit} (${pct}%)`
-                          : t.tasks.progressUnknown}
-                      </span>
-                      <span>
-                        {t.tasks.speed}: {snap.speed ?? "--"}
-                      </span>
-                      <span>
-                        {t.tasks.eta}: {snap.eta_seconds ?? "--"}
-                      </span>
-                    </div>
+                      {frameCount ? <span>{frameCount}</span>
+                        : meter && <span>{meter.completed} / {meter.total} ({Math.floor(pct ?? 0)}%)</span>}
+                      {snap.speed !== null && <span>{t.tasks.speed}: {snap.speed}</span>}
+                      {snap.eta_seconds !== null && <span>{t.tasks.eta}: {snap.eta_seconds}</span>}
+                    </div>}
                   </div>
                 )}
 

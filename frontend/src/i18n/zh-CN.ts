@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type {
+  ClipVerificationStep,
   LocalizedNotice,
   Notice,
   ShortcutActionId,
@@ -246,7 +247,8 @@ export interface Dictionary {
   tasks: {
     title: string;
     empty: string;
-    progressUnknown: string;
+    clipVerification: Record<ClipVerificationStep, string>;
+    verifiedFrames: (completed: number, total: number) => string;
     speed: string;
     eta: string;
     cancelTask: string;
@@ -620,7 +622,13 @@ export const zhCN: Dictionary = {
   tasks: {
     title: "任务队列",
     empty: "暂无导出任务",
-    progressUnknown: "总进度未知",
+    clipVerification: {
+      video_packets: "正在检查视频包",
+      video_reference: "正在解码源视频参考帧",
+      video_frames: "正在逐帧比对视频",
+      audio: "正在校验音频",
+    },
+    verifiedFrames: (completed, total) => `已验证 ${completed} / ${total} 帧`,
     speed: "速度",
     eta: "预计剩余",
     cancelTask: "取消任务",
@@ -641,9 +649,9 @@ export const zhCN: Dictionary = {
     queued: "排队中",
     preflight: "预检中",
     awaiting_confirmation: "等待确认",
-    running: "处理中",
+    running: "导出中",
     verifying: "验证中",
-    committing: "提交中",
+    committing: "写入文件中",
     succeeded: "已完成",
     failed: "失败",
     cancelled: "已取消",

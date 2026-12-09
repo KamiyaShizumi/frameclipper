@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::clip::Clip;
+use crate::clip::{Clip, ClipVerification};
 use crate::export_files::{Stage, atomic_write, output_directory, publish, reserve};
 use crate::source::{guard_source_read, local_path};
 use crate::still::{Format, StillInput, Target};
@@ -215,8 +215,13 @@ impl Exports {
             ));
         }
         plan.source.identity.recheck_metadata()?;
+        let progress = if matches!(plan.selection, Selection::Clip(_)) {
+            Value::Null
+        } else {
+            json!({"completed":0, "total":plan.item_count(), "unit":"items"})
+        };
         let snapshot = json!({"task_id":id, "plan_id":id, "sequence":1, "phase":"queued", "cancellable":true,
-            "progress":{"completed":0, "total":plan.item_count(), "unit":"items"},
+            "progress":progress,
             "speed":null, "eta_seconds":null, "result":null, "failure":null});
         let state = Arc::new(Mutex::new(snapshot.clone()));
         let cancel = Arc::new(Cancellation::default());
@@ -376,10 +381,34 @@ impl Execution {
         value["sequence"] = json!(value["sequence"].as_u64().unwrap_or_default() + 1);
         value["phase"] = json!(phase);
         value["cancellable"] = json!(cancellable);
-        value["progress"]["completed"] = json!(self.completed);
+        if value["progress"]["unit"] == "items" {
+            value["progress"]["completed"] = json!(self.completed);
+        }
+        if phase != "verifying" && value.get("verification_step").is_some() {
+            value["verification_step"] = Value::Null;
+        }
         value["result"] = result;
         value["failure"] = failure;
         let _ = save(&self.journal, &value);
+    }
+
+    fn clip_verification(&self, step: ClipVerification, total: usize) {
+        let frames = |completed| json!({"completed":completed, "total":total, "unit":"frames"});
+        let (step, progress) = match step {
+            ClipVerification::Packets => ("video_packets", Value::Null),
+            ClipVerification::Reference => ("video_reference", Value::Null),
+            ClipVerification::Frames(checked) => ("video_frames", frames(checked)),
+            ClipVerification::Audio => ("audio", frames(total)),
+        };
+        let mut value = self.snapshot.lock().unwrap();
+        let changed_step = value["verification_step"] != step;
+        value["sequence"] = json!(value["sequence"].as_u64().unwrap_or_default() + 1);
+        value["phase"] = json!("verifying");
+        value["verification_step"] = json!(step);
+        value["progress"] = progress;
+        if changed_step {
+            let _ = save(&self.journal, &value);
+        }
     }
 
     fn run(
@@ -400,9 +429,10 @@ impl Execution {
                 self.update("running", true, Value::Null, Value::Null);
                 let guard = guard_source_read(&plan.source.identity.path);
                 plan.source.identity.recheck(cancel)?;
-                let path = clip.stage(&tools, &plan.source, plan.stream, &stage, cancel, || {
-                    self.update("verifying", true, Value::Null, Value::Null);
-                })?;
+                let path =
+                    clip.stage(&tools, &plan.source, plan.stream, &stage, cancel, |step| {
+                        self.clip_verification(step, clip.range().count);
+                    })?;
                 plan.source.identity.finish_read(guard, cancel)?;
                 let range = clip.range();
                 let name = format!("{}.{}", range.first, range.last);
