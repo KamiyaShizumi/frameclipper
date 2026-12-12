@@ -186,6 +186,8 @@ export interface Dictionary {
     losslessImageMode: string;
     nativePixelsMode: string;
     stillFormat: string;
+    hdrPngHint: string;
+    rpuHint: string;
     allowDuplicates: string;
     allowDuplicatesHint: string;
     clipStart: string;
@@ -198,6 +200,8 @@ export interface Dictionary {
     encoderAuto: string;
     streamSelection: string;
     referenceStreamLocked: string;
+    clipDolbyHint: string;
+    clipProfile7Hint: string;
     clipScope: string;
     streamRetain: string;
     streamExclude: string;
@@ -540,6 +544,8 @@ export const zhCN: Dictionary = {
     losslessImageMode: "无损图像模式",
     nativePixelsMode: "原生像素模式",
     stillFormat: "输出格式",
+    hdrPngHint: "HDR PNG 需要经确认的 10 位 BT.2020/PQ 基本层，输出 16 位 RGB，并保留可核对的 HDR 静态元数据。",
+    rpuHint: "选中帧的 Dolby Vision 动态元数据（RPU）通过校验后，会另存为 .rpu 和 JSON 文件。",
     allowDuplicates: "保留重复映射帧",
     allowDuplicatesHint: "默认去重并保持首次出现顺序",
     clipStart: "起始位置",
@@ -552,6 +558,8 @@ export const zhCN: Dictionary = {
     encoderAuto: "自动（匹配源编码）",
     streamSelection: "流选择与策略",
     referenceStreamLocked: "当前参考流",
+    clipDolbyHint: "支持原码截取含 HDR10 兼容基本层的 Dolby Vision Profile 8.1 MP4，并保留码流中已有的 RPU。",
+    clipProfile7Hint: "暂不支持 Dolby Vision Profile 7 截片。可切换到静帧提取，归档选中帧中可核对的 RPU。",
     clipScope: "请从 IDR 帧开始，在下一个 IDR 的前一帧或视频末帧结束。首尾均对齐时可保留一条 48 kHz AAC-LC 音轨。",
     streamRetain: "保留",
     streamExclude: "排除",

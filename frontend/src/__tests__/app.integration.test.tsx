@@ -20,6 +20,52 @@ async function openTheaterViaPicker(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Frame Clipper frontend integration against mock transport", () => {
+  it("distinguishes HDR PNG, RPU files, and Profile 7 clip limits before preflight", async () => {
+    const user = userEvent.setup();
+    const mock = createMockTransport();
+    const planExport = vi.fn(mock.planExport);
+    const transport: FrontendTransport = {
+      ...mock,
+      mode: "live",
+      planExport,
+      async openMedia(path) {
+        const result = await mock.openMedia(path);
+        return {
+          ...result,
+          streams: result.streams.map((stream) => stream.index !== 0 ? stream : {
+            ...stream,
+            codec: "hevc",
+            details: {
+              ...stream.details,
+              color_transfer: "smpte2084",
+              side_data_list: [{ dv_profile: 7, rpu_present_flag: 1 }],
+            },
+          }),
+        };
+      },
+    };
+    render(<App transport={transport} />);
+    await openTheaterViaPicker(user);
+
+    expect(await screen.findByText(zhCN.exportPanel.hdrPngHint)).toBeInTheDocument();
+    expect(screen.getByText(zhCN.exportPanel.rpuHint)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: zhCN.exportPanel.stillMode }));
+    await user.click(screen.getByRole("option", { name: zhCN.exportPanel.nativePixelsMode }));
+    expect(screen.queryByText(zhCN.exportPanel.hdrPngHint)).not.toBeInTheDocument();
+    expect(screen.getByText(zhCN.exportPanel.rpuHint)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: zhCN.exportPanel.modeClip }));
+    expect(screen.getByText(zhCN.exportPanel.clipProfile7Hint)).toBeInTheDocument();
+    expect(screen.queryByText(zhCN.exportPanel.clipScope)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: zhCN.mediaSummary.activeVideoStream }));
+    await user.click(screen.getByRole("option", { name: /Alternate camera/ }));
+    expect(screen.queryByText(zhCN.exportPanel.clipProfile7Hint)).not.toBeInTheDocument();
+    expect(screen.getByText(zhCN.exportPanel.clipDolbyHint)).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: zhCN.exportPanel.modeStill }));
+    expect(screen.queryByText(zhCN.exportPanel.rpuHint)).not.toBeInTheDocument();
+    expect(planExport).not.toHaveBeenCalled();
+  });
+
   it("keeps the confirmed preview time when a background index still has no origin", async () => {
     const user = userEvent.setup();
     const mock = createMockTransport();

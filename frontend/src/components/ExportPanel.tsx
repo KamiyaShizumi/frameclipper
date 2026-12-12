@@ -102,6 +102,13 @@ export function ExportPanel({
 }: ExportPanelProps) {
   const { t } = useI18n();
   const effectiveOutputDir = form.outputDirOverride ?? defaultOutputDirectory;
+  const video = media?.streams.find((stream) => stream.index === activeVideoStreamIndex);
+  const sideData = video?.details.side_data_list;
+  const dolby = video?.codec === "hevc" && Array.isArray(sideData)
+    ? sideData.find((entry) => typeof entry?.dv_profile === "number")
+    : undefined;
+  const hdrPngHint = live && form.stillFormat === "png" && video?.details.color_transfer === "smpte2084";
+  const rpuHint = live && dolby?.rpu_present_flag === 1;
 
   const singleResolved =
     form.kind === "still" && form.targetMode === "single"
@@ -283,6 +290,13 @@ export function ExportPanel({
             </div>
           </div>
 
+          {(hdrPngHint || rpuHint) && (
+            <div className="fc-field">
+              {hdrPngHint && <span className="fc-live-hint">{t.exportPanel.hdrPngHint}</span>}
+              {rpuHint && <span className="fc-live-hint">{t.exportPanel.rpuHint}</span>}
+            </div>
+          )}
+
           <FcCheckbox
             checked={form.allowDuplicates}
             onChange={(allowDuplicates) => onChangeForm({ allowDuplicates })}
@@ -372,7 +386,18 @@ export function ExportPanel({
             </div>
           )}
 
-          {live ? <span className="fc-live-hint">{t.exportPanel.clipScope}</span> : (
+          {live ? (
+            <div className="fc-field">
+              {dolby?.dv_profile === 7 ? (
+                <span className="fc-live-hint">{t.exportPanel.clipProfile7Hint}</span>
+              ) : (
+                <>
+                  <span className="fc-live-hint">{t.exportPanel.clipDolbyHint}</span>
+                  <span className="fc-live-hint">{t.exportPanel.clipScope}</span>
+                </>
+              )}
+            </div>
+          ) : (
             <div className="fc-grid-2">
               <div className="fc-field">
                 <span className="fc-field__label">{t.exportPanel.container}</span>
