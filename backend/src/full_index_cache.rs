@@ -8,9 +8,11 @@ use crate::{
     CONTRACT_VERSION, Cancellation, DurationSource, Frame, MediaSource, Result, TimestampSource,
     Tools,
 };
-use serde::{Deserialize, Serialize, Serializer};
+use serde::de::{Error as _, IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::fmt;
 use std::fs::File;
 use std::io::{self, Seek, Write};
 
@@ -174,48 +176,69 @@ fn decode_frames(
     count: usize,
     cancel: &Cancellation,
 ) -> Result<Option<Vec<Frame>>> {
-    let Ok(rows) = serde_json::from_slice::<Vec<FrameRow<'_>>>(payload) else {
-        return Ok(None);
-    };
-    if rows.len() != count {
-        return Ok(None);
-    }
-    let mut pool = HashSet::new();
-    let mut frames = Vec::with_capacity(count);
-    for (index, row) in rows.into_iter().enumerate() {
-        if index % 1024 == 0 {
-            cancel.check()?;
-        }
-        let FrameRow(
-            pts,
-            dts,
-            presentation_tick,
-            duration_tick,
-            timestamp_source,
-            duration_source,
-            keyframe_candidate,
-            picture_type,
-            width,
-            height,
-            pixel_format,
-        ) = row;
-        frames.push(Frame {
-            number: index + 1,
-            pts,
-            dts,
-            presentation_tick,
-            duration_tick,
-            timestamp_source,
-            duration_source,
-            keyframe_candidate,
-            picture_type: picture_type.map(|value| shared_label(&mut pool, value)),
-            width,
-            height,
-            pixel_format: pixel_format.map(|value| shared_label(&mut pool, value)),
-        });
-    }
+    let mut json = serde_json::Deserializer::from_slice(payload);
+    let result = json.deserialize_seq(FrameRows { count, cancel });
     cancel.check()?;
-    Ok(Some(frames))
+    Ok(result.ok().filter(|_| json.end().is_ok()))
+}
+
+struct FrameRows<'a> {
+    count: usize,
+    cancel: &'a Cancellation,
+}
+
+impl<'de> Visitor<'de> for FrameRows<'_> {
+    type Value = Vec<Frame>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "an index with {} frame records", self.count)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(
+        self,
+        mut rows: A,
+    ) -> std::result::Result<Self::Value, A::Error> {
+        let mut pool = HashSet::new();
+        let mut frames = Vec::with_capacity(self.count);
+        for index in 0..self.count {
+            if index % 1024 == 0 && self.cancel.check().is_err() {
+                return Err(A::Error::custom("index restore cancelled"));
+            }
+            let FrameRow(
+                pts,
+                dts,
+                presentation_tick,
+                duration_tick,
+                timestamp_source,
+                duration_source,
+                keyframe_candidate,
+                picture_type,
+                width,
+                height,
+                pixel_format,
+            ) = rows
+                .next_element()?
+                .ok_or_else(|| A::Error::invalid_length(index, &self))?;
+            frames.push(Frame {
+                number: index + 1,
+                pts,
+                dts,
+                presentation_tick,
+                duration_tick,
+                timestamp_source,
+                duration_source,
+                keyframe_candidate,
+                picture_type: picture_type.map(|value| shared_label(&mut pool, value)),
+                width,
+                height,
+                pixel_format: pixel_format.map(|value| shared_label(&mut pool, value)),
+            });
+        }
+        if rows.next_element::<IgnoredAny>()?.is_some() {
+            return Err(A::Error::invalid_length(self.count + 1, &self));
+        }
+        Ok(frames)
+    }
 }
 
 struct Rows<'a>(&'a [Frame]);
@@ -282,6 +305,16 @@ mod tests {
             restored[0].pixel_format.as_ref().unwrap(),
             restored[1].pixel_format.as_ref().unwrap()
         ));
+        let cancel = Cancellation::default();
+        assert!(decode_frames(bytes, total - 1, &cancel).unwrap().is_none());
+        let mut trailing = bytes.to_vec();
+        trailing.extend_from_slice(b"[]");
+        assert!(decode_frames(&trailing, total, &cancel).unwrap().is_none());
+        cancel.cancel();
+        assert_eq!(
+            decode_frames(bytes, total, &cancel).unwrap_err().code,
+            "cancelled"
+        );
     }
 
     #[test]
