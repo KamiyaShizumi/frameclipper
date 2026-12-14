@@ -1,6 +1,6 @@
 # Frame Clipper Frontend
 
-本目录包含 Frame Clipper 的 React、TypeScript 和 Vite 前端。功能要求见 [SPEC.md](../SPEC.md)，前端与桌面宿主通过 [v1 接口契约](../contracts/v1/README.md) 对接。
+本目录包含 Frame Clipper 的 React、TypeScript 和 Vite 前端。功能要求见 [SPEC.md](../docs/SPEC.md)，前端与桌面宿主通过 [v1 接口契约](../contracts/v1/README.md) 对接。
 
 ## 运行与验证
 

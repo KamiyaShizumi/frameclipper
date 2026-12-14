@@ -6,7 +6,7 @@
 
 | 材料 | 用途 |
 | --- | --- |
-| [INST.md](../../INST.md) 和 [SPEC.md](../../SPEC.md) | 产品行为、职责、平台以及验收要求 |
+| [INST.md](../../docs/INST.md) 和 [SPEC.md](../../docs/SPEC.md) | 产品行为、职责、平台以及验收要求 |
 | [架构评估](../../docs/ARCHITECTURE.md) | 桌面技术栈候选与实测条件 |
 | [媒体接口说明](../../docs/API.md) 和 [后端交接](../../docs/HANDOFF.md) | 已验证的 Rust 原型和正式接入状态 |
 | [contract.ts](contract.ts) | 前端开发基线 v1，定义传输边界及 JSON 载荷 |

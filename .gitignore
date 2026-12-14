@@ -1,10 +1,40 @@
+# Local development tools, generated media and builds
 /.agent-work/
 /backend/target/
 node_modules/
 /dist/
 /frontend/dist/
+/frontend/coverage/
 __pycache__/
 *.py[cod]
+*.log
+*.tsbuildinfo
+/.venv/
+
+# Local settings, credentials and diagnostics
 .env
 .env.*
-*.log
+!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
+*.har
+*.dmp
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
+[Dd]esktop.ini
+
+# Release metadata belongs in Git; packages belong on the release page.
+/releases/*/*
+!/releases/*/README.md
+!/releases/*/manifest.json
+*.exe
+*.msi
+*.msix
+*.dll
+*.pdb
+*.zip
+*.7z
