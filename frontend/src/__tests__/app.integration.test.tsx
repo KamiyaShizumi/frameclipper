@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { createMockTransport, fixtureOutputDirectory } from "@mock";
 import { App } from "../App.tsx";
-import type { FrontendTransport, PreviewRequest, PreviewResult } from "../core/contract.ts";
+import type { DesktopFrontendTransport, FrontendTransport, PreviewRequest, PreviewResult } from "../core/contract.ts";
 import { en } from "../i18n/en.ts";
 import { zhCN } from "../i18n/zh-CN.ts";
 
@@ -20,7 +20,54 @@ async function openTheaterViaPicker(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Frame Clipper frontend integration against mock transport", () => {
-  it("distinguishes HDR PNG, RPU files, and Profile 7 clip limits before preflight", async () => {
+  it("hides empty results, discloses validation, and keeps repeat handling specific to multi-frame exports", async () => {
+    const user = userEvent.setup();
+    const mock = createMockTransport({ partialIndex: false });
+    render(<App transport={mock} mockHandle={mock} />);
+    await openTheaterViaPicker(user);
+    expect(screen.queryByRole("region", { name: zhCN.planCard.title })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: zhCN.tasks.title })).not.toBeInTheDocument();
+    const more = screen.getByRole("button", { name: zhCN.workspace.advanced });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("tab", { name: zhCN.exportPanel.validationDeep })).not.toBeInTheDocument();
+    await user.click(more);
+    const deep = screen.getByRole("tab", { name: zhCN.exportPanel.validationDeep });
+    await user.click(deep);
+    const repeats = () => screen.queryByRole("checkbox", { name: new RegExp(zhCN.exportPanel.allowDuplicates) });
+    expect(repeats()).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: zhCN.exportPanel.targetBatch }));
+    expect(repeats()).toBeVisible();
+    await user.click(more);
+    expect(deep).not.toBeVisible();
+    await user.click(more);
+    expect(deep).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("navigates compact controls by keyboard without accidentally seeking the video", async () => {
+    const user = userEvent.setup();
+    const mock = createMockTransport({ partialIndex: false });
+    render(<App transport={mock} mockHandle={mock} />);
+    await openTheaterViaPicker(user);
+    const gear = screen.getByRole("button", { name: zhCN.transport.stepGearLabel });
+    await user.click(gear);
+    await user.keyboard("{End}{Enter}");
+    expect(gear).toHaveTextContent("30");
+    await user.keyboard("{ArrowUp}{Home}{Escape}");
+    expect(gear).toHaveAttribute("aria-expanded", "false");
+    expect(gear).toHaveTextContent("30");
+    const still = screen.getByRole("tab", { name: zhCN.exportPanel.modeStill });
+    const clip = screen.getByRole("tab", { name: zhCN.exportPanel.modeClip });
+    still.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(clip).toHaveAttribute("aria-selected", "true");
+    expect(clip).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(still).toHaveFocus();
+    expect(still).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByAltText("第 1 帧")).toBeInTheDocument();
+  });
+
+  it("distinguishes 16-bit HDR PNG, separate RPU sidecars, Profile 8.1 stream copy, and Profile 7 clip limits", async () => {
     const user = userEvent.setup();
     const mock = createMockTransport();
     const planExport = vi.fn(mock.planExport);
@@ -32,14 +79,59 @@ describe("Frame Clipper frontend integration against mock transport", () => {
         const result = await mock.openMedia(path);
         return {
           ...result,
-          streams: result.streams.map((stream) => stream.index !== 0 ? stream : {
-            ...stream,
-            codec: "hevc",
-            details: {
-              ...stream.details,
-              color_transfer: "smpte2084",
-              side_data_list: [{ dv_profile: 7, rpu_present_flag: 1 }],
-            },
+          format: { format_name: "mov,mp4,m4a,3gp,3g2,mj2", tags: { major_brand: "mp42" } },
+          streams: result.streams.map((stream) => {
+            if (stream.index === 0) {
+              return {
+                ...stream,
+                codec: "hevc",
+                details: {
+                  ...stream.details,
+                  codec_name: "hevc",
+                  codec_tag_string: "hvc1",
+                  pix_fmt: "yuv420p10le",
+                  color_primaries: "bt2020",
+                  color_transfer: "smpte2084",
+                  color_space: "bt2020nc",
+                  color_range: "tv",
+                  side_data_list: [
+                    {
+                      dv_profile: 7,
+                      dv_bl_signal_compatibility_id: 6,
+                      rpu_present_flag: 1,
+                      el_present_flag: 1,
+                      bl_present_flag: 1,
+                    },
+                  ],
+                },
+              };
+            }
+            if (stream.index === 4) {
+              return {
+                ...stream,
+                codec: "hevc",
+                details: {
+                  ...stream.details,
+                  codec_name: "hevc",
+                  codec_tag_string: "hvc1",
+                  pix_fmt: "yuv420p10le",
+                  color_primaries: "bt2020",
+                  color_transfer: "smpte2084",
+                  color_space: "bt2020nc",
+                  color_range: "tv",
+                  side_data_list: [
+                    {
+                      dv_profile: 8,
+                      dv_bl_signal_compatibility_id: 1,
+                      rpu_present_flag: 1,
+                      el_present_flag: 0,
+                      bl_present_flag: 1,
+                    },
+                  ],
+                },
+              };
+            }
+            return stream;
           }),
         };
       },
@@ -47,23 +139,279 @@ describe("Frame Clipper frontend integration against mock transport", () => {
     render(<App transport={transport} />);
     await openTheaterViaPicker(user);
 
+    // Still mode: 16-bit HDR PNG preserves static HDR info without embedding RPU; RPU archived separately
     expect(await screen.findByText(zhCN.exportPanel.hdrPngHint)).toBeInTheDocument();
     expect(screen.getByText(zhCN.exportPanel.rpuHint)).toBeInTheDocument();
+
+    // Format selector disables PPM/PAM for HDR sources
+    await user.click(screen.getByRole("button", { name: zhCN.exportPanel.stillFormat }));
+    expect(screen.getByRole("option", { name: new RegExp(zhCN.stillFormats.ppm) })).toBeDisabled();
+    expect(screen.getByRole("option", { name: new RegExp(zhCN.stillFormats.pam) })).toBeDisabled();
+    await user.keyboard("{Escape}");
+
     await user.click(screen.getByRole("button", { name: zhCN.exportPanel.stillMode }));
     await user.click(screen.getByRole("option", { name: zhCN.exportPanel.nativePixelsMode }));
     expect(screen.queryByText(zhCN.exportPanel.hdrPngHint)).not.toBeInTheDocument();
     expect(screen.getByText(zhCN.exportPanel.rpuHint)).toBeInTheDocument();
 
+    // Clip mode on Profile 7: explicit unsupported alert, preflight disabled, quick switch to still
     await user.click(screen.getByRole("tab", { name: zhCN.exportPanel.modeClip }));
+    expect(screen.getByText(zhCN.exportPanel.clipProfile7Title)).toBeInTheDocument();
     expect(screen.getByText(zhCN.exportPanel.clipProfile7Hint)).toBeInTheDocument();
     expect(screen.queryByText(zhCN.exportPanel.clipScope)).not.toBeInTheDocument();
+    const preflightBtn = screen.getByRole("button", { name: new RegExp(zhCN.exportPanel.runPreflight) });
+    expect(preflightBtn).toBeDisabled();
+
+    // Switch to Profile 8.1 stream (#4): stream copy becomes available and preserves RPU
     await user.click(screen.getByRole("button", { name: zhCN.mediaSummary.activeVideoStream }));
     await user.click(screen.getByRole("option", { name: /Alternate camera/ }));
     expect(screen.queryByText(zhCN.exportPanel.clipProfile7Hint)).not.toBeInTheDocument();
+    expect(await screen.findByText(zhCN.exportPanel.clipProfile81ReadyTitle)).toBeInTheDocument();
     expect(screen.getByText(zhCN.exportPanel.clipDolbyHint)).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: zhCN.exportPanel.modeStill }));
-    expect(screen.queryByText(zhCN.exportPanel.rpuHint)).not.toBeInTheDocument();
+    expect(preflightBtn).toBeEnabled();
+
+    // Back to Profile 7 -> quick switch button returns to Still mode
+    await user.click(screen.getByRole("button", { name: zhCN.mediaSummary.activeVideoStream }));
+    await user.click(screen.getByRole("option", { name: /Main camera/ }));
+    expect(await screen.findByText(zhCN.exportPanel.clipProfile7Title)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: zhCN.exportPanel.switchToStill }));
+    expect(screen.getByText(zhCN.exportPanel.rpuHint)).toBeInTheDocument();
     expect(planExport).not.toHaveBeenCalled();
+  });
+
+  it("blocks unsupported HLG/Profile 5 PNG and non-DV clip sources while surfacing localized backend errors", async () => {
+    const user = userEvent.setup();
+    const mock = createMockTransport({ partialIndex: false });
+    await mock.patchSettings(1, { output_directory: fixtureOutputDirectory, locale: "zh-CN" });
+
+    let failMode: "none" | "hdr_png" | "clip_profile" = "hdr_png";
+    const transport: FrontendTransport = {
+      ...mock,
+      mode: "live",
+      async openMedia(path) {
+        const result = await mock.openMedia(path);
+        return {
+          ...result,
+          format: { format_name: "matroska,webm" },
+          streams: result.streams.map((stream) => {
+            if (stream.index === 0) {
+              // HLG 10-bit source: PNG unavailable, RAW supported
+              return {
+                ...stream,
+                codec: "hevc",
+                details: {
+                  ...stream.details,
+                  codec_name: "hevc",
+                  pix_fmt: "yuv420p10le",
+                  color_primaries: "bt2020",
+                  color_transfer: "arib-std-b67",
+                  color_space: "bt2020nc",
+                  color_range: "tv",
+                },
+              };
+            }
+            if (stream.index === 4) {
+              // Profile 8.1 inside MKV container -> clip container unsupported
+              return {
+                ...stream,
+                codec: "hevc",
+                details: {
+                  ...stream.details,
+                  codec_name: "hevc",
+                  codec_tag_string: "hvc1",
+                  pix_fmt: "yuv420p10le",
+                  color_primaries: "bt2020",
+                  color_transfer: "smpte2084",
+                  color_space: "bt2020nc",
+                  color_range: "tv",
+                  side_data_list: [
+                    { dv_profile: 8, dv_bl_signal_compatibility_id: 1, rpu_present_flag: 1, el_present_flag: 0, bl_present_flag: 1 },
+                  ],
+                },
+              };
+            }
+            return stream;
+          }),
+        };
+      },
+      async planExport(request) {
+        if (failMode === "hdr_png") {
+          throw { code: "hdr_png_unavailable", details: {} };
+        }
+        if (failMode === "clip_profile") {
+          throw { code: "clip_profile_unsupported", details: {} };
+        }
+        return mock.planExport(request);
+      },
+    };
+
+    render(<App transport={transport} />);
+    await openTheaterViaPicker(user);
+
+    // HLG stream with default PNG selected shows unavailable alert + disabled preflight + quick switch to RAW
+    expect(await screen.findByText(zhCN.exportPanel.stillFormatUnavailableTitle)).toBeInTheDocument();
+    const preflightBtn = screen.getByRole("button", { name: new RegExp(zhCN.exportPanel.runPreflight) });
+    expect(preflightBtn).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: zhCN.exportPanel.switchToRaw }));
+    expect(preflightBtn).toBeEnabled();
+
+    // Backend error re-localizes immediately when switching zh-CN -> en
+    await user.click(preflightBtn);
+    expect(await screen.findByText(zhCN.formatNotice({ code: "hdr_png_unavailable", details: {} }).title)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: zhCN.language }));
+    expect(await screen.findByText(en.formatNotice({ code: "hdr_png_unavailable", details: {} }).title)).toBeInTheDocument();
+
+    // Switching back to zh-CN and checking Clip mode on Profile 8.1 inside MKV shows container unsupported
+    await user.click(screen.getByRole("button", { name: en.language }));
+    await user.click(screen.getByRole("button", { name: zhCN.mediaSummary.activeVideoStream }));
+    await user.click(screen.getByRole("option", { name: /Alternate camera/ }));
+    await user.click(screen.getByRole("tab", { name: zhCN.exportPanel.modeClip }));
+    expect(await screen.findByText(zhCN.exportPanel.clipContainerUnsupportedTitle)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: new RegExp(zhCN.exportPanel.runPreflight) })).toBeDisabled();
+  });
+
+  it("recovers an expired full index before showing the Profile 8.1 clip plan", async () => {
+    const user = userEvent.setup();
+    const mock = createMockTransport({ partialIndex: false });
+    await mock.patchSettings(1, { output_directory: fixtureOutputDirectory, locale: "zh-CN" });
+
+    let rebuilding = false;
+    let completed = false;
+    const pendingPage = async (request: Parameters<FrontendTransport["getIndex"]>[0]) => ({
+      ...await mock.getIndex(request), status: "partial" as const, indexing: true, frame_count: null,
+    });
+    const startFullIndex = vi.fn<NonNullable<DesktopFrontendTransport["startFullIndex"]>>(async (request) => {
+      rebuilding = true;
+      return pendingPage({ ...request, first: 1, limit: 1 });
+    });
+    const transport: DesktopFrontendTransport = {
+      ...mock,
+      mode: "live",
+      startFullIndex,
+      getIndex(request) {
+        return rebuilding && !completed ? pendingPage(request) : mock.getIndex(request);
+      },
+      async openMedia(path) {
+        const result = await mock.openMedia(path);
+        return {
+          ...result,
+          format: { format_name: "mov,mp4,m4a,3gp,3g2,mj2", tags: { major_brand: "mp42" } },
+          streams: result.streams.map((stream) =>
+            stream.index !== 0
+              ? stream
+              : {
+                  ...stream,
+                  codec: "hevc",
+                  details: {
+                    ...stream.details,
+                    codec_name: "hevc",
+                    codec_tag_string: "hvc1",
+                    pix_fmt: "yuv420p10le",
+                    color_primaries: "bt2020",
+                    color_transfer: "smpte2084",
+                    color_space: "bt2020nc",
+                    color_range: "tv",
+                    side_data_list: [
+                      {
+                        dv_profile: 8,
+                        dv_bl_signal_compatibility_id: 1,
+                        rpu_present_flag: 1,
+                        el_present_flag: 0,
+                        bl_present_flag: 1,
+                      },
+                    ],
+                  },
+                },
+          ),
+        };
+      },
+      async planExport(request) {
+        if (!completed) throw { code: "clip_full_index_required", details: {} };
+        return {
+          plan_id: "plan-81",
+          revision: 1,
+          request,
+          status: "ready",
+          requested_range: { first: 1, last: 4, count: 4, start_tick: "0", exclusive_end_tick: "400" },
+          actual_range: { first: 1, last: 4, count: 4, start_tick: "0", exclusive_end_tick: "400" },
+          range_evidence: "verified",
+          frames: [1, 2, 3, 4],
+          streams: [{ stream_index: 0, action: "copy" }],
+          warnings: [],
+          confirmations: [],
+          output_directory: fixtureOutputDirectory,
+          expected_outputs: 1,
+          filename_templates: ["clip_{sequence}.mp4"],
+        };
+      },
+    };
+
+    render(<App transport={transport} />);
+    await openTheaterViaPicker(user);
+    await user.click(screen.getByRole("tab", { name: zhCN.exportPanel.modeClip }));
+    const clipEndInput = screen.getByLabelText(zhCN.exportPanel.clipEnd);
+    await user.type(clipEndInput, "4");
+    const preflight = screen.getByRole("button", { name: new RegExp(zhCN.exportPanel.runPreflight) });
+    await user.click(preflight);
+    const staleNotice = zhCN.formatNotice({ code: "clip_full_index_required", details: {} }).title;
+    expect(await screen.findByText(staleNotice)).toBeInTheDocument();
+    expect(preflight).toBeDisabled();
+    expect(screen.queryByText(zhCN.exportPanel.clipProfile81ReadyBadge)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: zhCN.indexOptions.buildFull }));
+    expect(startFullIndex).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(staleNotice)).not.toBeInTheDocument();
+    expect(preflight).toBeDisabled();
+    completed = true;
+    await waitFor(() => expect(preflight).toBeEnabled(), { timeout: 3500 });
+    await user.click(preflight);
+    expect(await screen.findByText(zhCN.planCard.remuxPreservesRpu)).toBeInTheDocument();
+  });
+
+  it("offers RAW recovery on the failed HDR PNG task and keeps the selection for a fresh preflight", async () => {
+    const user = userEvent.setup();
+    const mock = createMockTransport({ partialIndex: false });
+    await mock.patchSettings(1, { output_directory: fixtureOutputDirectory, locale: "zh-CN" });
+    const startExport = vi.fn(mock.startExport);
+    const planExport = vi.fn(mock.planExport);
+    const transport: FrontendTransport = {
+      ...mock,
+      mode: "live",
+      startExport,
+      planExport,
+      async openMedia(path) {
+        const source = await mock.openMedia(path);
+        return { ...source, streams: source.streams.map((stream) => stream.index !== 0 ? stream : {
+          ...stream,
+          details: { ...stream.details, pix_fmt: "yuv420p10le", color_primaries: "bt2020",
+            color_transfer: "smpte2084", color_space: "bt2020nc", color_range: "tv" },
+        }) };
+      },
+      async getTask(id) {
+        const task = await mock.getTask(id);
+        return { ...task, phase: "failed", sequence: task.sequence + 1, cancellable: false,
+          failure: { code: "hdr_png_metadata_unconfirmed", details: {} } };
+      },
+    };
+    render(<App transport={transport} />);
+    await openTheaterViaPicker(user);
+    const preflight = screen.getByRole("button", { name: new RegExp(zhCN.exportPanel.runPreflight) });
+    await user.click(preflight);
+    const start = await screen.findByRole("button", { name: new RegExp(zhCN.planCard.startExport) });
+    const plan = screen.getByRole("region", { name: zhCN.planCard.title });
+    for (const check of within(plan).queryAllByRole("checkbox")) await user.click(check);
+    await user.click(start);
+
+    const queue = screen.getByRole("region", { name: zhCN.tasks.title });
+    const recover = await within(queue).findByRole("button", { name: zhCN.exportPanel.switchToRaw });
+    expect(within(queue).getByText(zhCN.formatNotice({ code: "hdr_png_metadata_unconfirmed", details: {} }).title))
+      .toBeInTheDocument();
+    await user.click(recover);
+    expect(within(queue).queryByRole("button", { name: zhCN.exportPanel.switchToRaw })).not.toBeInTheDocument();
+    expect(startExport).toHaveBeenCalledTimes(1);
+    expect(planExport).toHaveBeenCalledTimes(1);
+    await user.click(preflight);
+    expect(planExport.mock.calls[1]?.[0]).toMatchObject({ kind: "still", format: "raw", mode: "native_pixels",
+      targets: planExport.mock.calls[0]?.[0].kind === "still" ? planExport.mock.calls[0][0].targets : undefined });
   });
 
   it("keeps the confirmed preview time when a background index still has no origin", async () => {
@@ -237,6 +585,29 @@ describe("Frame Clipper frontend integration against mock transport", () => {
     expect(en.simulatedBadge).toBe("Simulated Data");
     expect(zhCN.planCard.willReencodeBanner).toBe("将重编码");
     expect(en.planCard.willReencodeBanner).toBe("Will re-encode");
+
+    for (const code of [
+      "output_name_too_long",
+      "output_conflicts",
+      "output_sequence_busy",
+      "raw_dimensions_unknown",
+      "raw_size_limit",
+      "raw_verification_failed",
+      "still_metadata_unavailable",
+      "still_output_invalid",
+      "task_retry_unavailable",
+      "media_decode_reported_error",
+      "frame_index_limit",
+      "host_busy",
+      "clip_profile_unsupported",
+      "hdr_png_unavailable",
+      "still_sdr_only",
+      "still_hdr_png_base_layer",
+      "still_dovi_sidecar",
+    ]) {
+      expect(zhCN.formatNotice({ code, details: {} }).title).not.toBe(code);
+      expect(en.formatNotice({ code, details: {} }).title).not.toBe(code);
+    }
   });
 
   it("resolves local_handle previews, releases stale handles, and paginates long index windows", async () => {
@@ -315,5 +686,49 @@ describe("Frame Clipper frontend integration against mock transport", () => {
     expect(screen.getByAltText("第 3 帧")).toHaveAttribute("src", "blob:h-frame-3");
     expect(released).toContain("h-frame-2-stale");
     expect(cancelled).toContain(reqOld);
+  });
+
+  it("supports Premiere-style quick frame grab, timeline ruler/zoom, Lightroom task sections, and compact switcher", async () => {
+    const user = userEvent.setup();
+    const mock = createMockTransport({ partialIndex: false });
+    await mock.patchSettings(1, { output_directory: fixtureOutputDirectory, locale: "zh-CN" });
+    render(<App transport={mock} mockHandle={mock} />);
+
+    await openTheaterViaPicker(user);
+
+    // Lightroom numbered task sections render in order
+    expect(screen.getByText(zhCN.workspace.sectionTarget)).toBeInTheDocument();
+    expect(screen.getByText(zhCN.workspace.sectionFormat)).toBeInTheDocument();
+    expect(screen.getByText(zhCN.workspace.sectionDestination)).toBeInTheDocument();
+
+    // FrameTimeline zoom controls and readout
+    expect(screen.getByText("1.0×")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: zhCN.timeline.zoomIn }));
+    expect(screen.getByText("1.5×")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: zhCN.timeline.zoomReset }));
+    expect(screen.getByText("1.0×")).toBeInTheDocument();
+
+    // Step to frame #2 and use Grab Frame button in TransportDeck
+    await user.click(screen.getByRole("button", { name: /\+1/ }));
+    expect(await screen.findByAltText("第 2 帧")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: zhCN.exportPanel.modeClip }));
+    await user.click(screen.getByRole("button", { name: zhCN.transport.grabCurrentFrame }));
+    expect(await screen.findByText(zhCN.toasts.grabbedFrame("#2"))).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: zhCN.exportPanel.modeStill })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText(zhCN.exportPanel.targetInputLabel)).toHaveValue("2");
+
+    // Preflight surfaces sticky inspector navigation bar
+    await user.click(screen.getByRole("button", { name: new RegExp(zhCN.exportPanel.runPreflight) }));
+    const inspectorNav = await screen.findByRole("navigation", { name: zhCN.panelExportTitle });
+    expect(within(inspectorNav).getByRole("button", { name: zhCN.workspace.inspectorSettings })).toBeInTheDocument();
+    expect(within(inspectorNav).getByRole("button", { name: new RegExp(zhCN.workspace.inspectorPlan) })).toBeInTheDocument();
+
+    // TopBar compact switcher updates active pane state
+    const previewSwitch = screen.getByRole("button", { name: zhCN.workspace.preview });
+    const exportSwitch = screen.getByRole("button", { name: zhCN.workspace.export });
+    expect(exportSwitch).toHaveAttribute("data-active", "true");
+    await user.click(previewSwitch);
+    expect(previewSwitch).toHaveAttribute("data-active", "true");
+    expect(exportSwitch).toHaveAttribute("data-active", "false");
   });
 });

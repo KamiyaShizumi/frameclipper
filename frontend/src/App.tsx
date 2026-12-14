@@ -18,6 +18,7 @@ import { TaskLogDialog } from "./components/TaskLogDialog.tsx";
 import { TaskQueuePanel } from "./components/TaskQueuePanel.tsx";
 import { TopBar } from "./components/TopBar.tsx";
 import { TransportDeck } from "./components/TransportDeck.tsx";
+import { FcButton } from "./components/ui/index.ts";
 import type {
   CancelPreviewRequest,
   DesktopFrontendTransport,
@@ -38,8 +39,18 @@ import type {
   StepGear,
   TaskRecord,
 } from "./core/contract.ts";
+import {
+  evaluateClipAvailability,
+  evaluateLiveClipAudioIssues,
+  evaluateStillAvailability,
+  hasCompleteIndex,
+  indexMatchesStream,
+  supportsNativeStillLayout,
+  toUiError,
+  type UiError,
+} from "./core/exportCapabilities.ts";
 import { DEFAULT_INDEX_PAGE_SIZE, isFrameLoadedInPage, pageStartForFrame } from "./core/indexStore.ts";
-import { GEAR_SHORTCUT_MAP, isEditableOrComposing, matchShortcutAction, resolveShortcuts } from "./core/shortcuts.ts";
+import { formatShortcutLabel, GEAR_SHORTCUT_MAP, isEditableOrComposing, matchShortcutAction, resolveShortcuts } from "./core/shortcuts.ts";
 import {
   defaultPreviewHandleResolver,
   mergeTaskSnapshot,
@@ -89,6 +100,13 @@ export interface AppProps {
   previewHandleResolver?: PreviewHandleResolver;
   indexPageSize?: number;
   ownsTransport?: boolean;
+}
+
+function revealPanel(id: string) {
+  const target = document.getElementById(id);
+  if (!target || document.querySelector('[role="dialog"]')) return;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: "start" });
 }
 
 export function App({
@@ -150,12 +168,15 @@ export function App({
   const [plan, setPlan] = useState<ExportPlan | null>(null);
   const [planStale, setPlanStale] = useState<"changed" | "used" | null>(null);
   const [acceptedConfirmations, setAcceptedConfirmations] = useState<Record<string, boolean>>({});
-  const [preflightError, setPreflightError] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [preflightError, setPreflightError] = useState<UiError | null>(null);
+  const [exportError, setExportError] = useState<UiError | null>(null);
   const [checkingExport, setCheckingExport] = useState(false);
   const preflightOperation = useRef<AbortController | null>(null);
+  const [startingFullIndex, setStartingFullIndex] = useState(false);
+  const fullIndexStart = useRef<number | null>(null);
 
   const [tasks, setTasks] = useState<Record<string, TaskRecord>>({});
+  const [compactPane, setCompactPane] = useState<"preview" | "export">("preview");
   const [splitRatio, setSplitRatio] = useState(() => loadSplitRatio());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -464,6 +485,8 @@ export function App({
     const operation = new AbortController();
     mediaOperationRef.current = operation;
     mediaGeneration.current += 1;
+    fullIndexStart.current = null;
+    setStartingFullIndex(false);
     setIsPlaying(false);
     setStatusWarning(null);
     setIndexPage(null);
@@ -516,6 +539,8 @@ export function App({
       if (!media) return;
       await runMediaOperation(media.identity.path, "indexing", async (options) => {
         setActiveStreamIndex(streamIndex);
+        setPreflightError(null);
+        setExportError(null);
         setPlanStale("changed");
         await loadStreamIndexAndFirstFrame(media, streamIndex, previewQuality, options);
       });
@@ -653,8 +678,32 @@ export function App({
     return () => window.clearTimeout(timer);
   }, [activeStreamIndex, currentFrameNumber, demandNavigation, ensureFramePageLoaded, indexPage, isPlaying, media, preview, previewQuality, requestFramePreview]);
 
+  const activeVideoStream = useMemo(
+    () => media?.streams.find((stream) => stream.index === activeStreamIndex),
+    [activeStreamIndex, media],
+  );
+  const liveClipAvailability = useMemo(
+    () => evaluateClipAvailability(media, activeVideoStream, indexPage, transport.mode === "live"),
+    [activeVideoStream, indexPage, media, transport.mode],
+  );
+  const livePreflightBlocked = useMemo(() => {
+    if (transport.mode !== "live") return false;
+    if (form.kind === "still") {
+      return Boolean(
+        evaluateStillAvailability(activeVideoStream, form.stillMode, form.stillFormat, true)
+          .selectedFormatBlockedReason,
+      );
+    }
+    const audioIssues = evaluateLiveClipAudioIssues(media, form.streamSelections, true);
+    return (
+      Boolean(liveClipAvailability?.blocksPreflight) ||
+      audioIssues.unsupportedRetained ||
+      audioIssues.multipleRetained
+    );
+  }, [activeVideoStream, form.kind, form.stillFormat, form.stillMode, form.streamSelections, liveClipAvailability, media, transport.mode]);
+
   const handleRunPreflight = useCallback(async () => {
-    if (!media || activeStreamIndex === null || preflightOperation.current) return;
+    if (!media || activeStreamIndex === null || preflightOperation.current || livePreflightBlocked) return;
     const operation = new AbortController();
     preflightOperation.current = operation;
     const generation = mediaGeneration.current;
@@ -677,14 +726,14 @@ export function App({
         if (form.targetMode === "single") {
           const parsed = parseAddressToken(form.singleTarget, form.addressKind);
           if (!parsed.address) {
-            setPreflightError(formatErrorNotice({ code: parsed.errorCode ?? "invalid_target", details: {} }));
+            setPreflightError({ notice: { code: parsed.errorCode ?? "invalid_target", details: {} } });
             return;
           }
           targets = [parsed.address];
         } else if (form.targetMode === "batch") {
           const parsed = parseBatchTargets(form.batchTargets, form.addressKind);
           if (parsed.errorCode) {
-            setPreflightError(formatErrorNotice({ code: parsed.errorCode, details: {} }));
+            setPreflightError({ notice: { code: parsed.errorCode, details: {} } });
             return;
           }
           targets = parsed.targets;
@@ -697,7 +746,7 @@ export function App({
             indexPage,
           );
           if (expanded.errorCode) {
-            setPreflightError(formatErrorNotice({ code: expanded.errorCode, details: {} }));
+            setPreflightError({ notice: { code: expanded.errorCode, details: {} } });
             return;
           }
           targets = expanded.targets;
@@ -714,11 +763,11 @@ export function App({
         const firstParsed = parseAddressToken(form.clipStart, form.addressKind);
         const lastParsed = parseAddressToken(form.clipEnd, form.addressKind);
         if (!firstParsed.address) {
-          setPreflightError(formatErrorNotice({ code: firstParsed.errorCode ?? "invalid_target", details: {} }));
+          setPreflightError({ notice: { code: firstParsed.errorCode ?? "invalid_target", details: {} } });
           return;
         }
         if (!lastParsed.address) {
-          setPreflightError(formatErrorNotice({ code: lastParsed.errorCode ?? "invalid_target", details: {} }));
+          setPreflightError({ notice: { code: lastParsed.errorCode ?? "invalid_target", details: {} } });
           return;
         }
         const selections = transport.mode === "live"
@@ -750,7 +799,14 @@ export function App({
       setAcceptedConfirmations({});
     } catch (err) {
       if (!operation.signal.aborted && mediaGeneration.current === generation) {
-        setPreflightError(formatErrorNotice(err));
+        const error = toUiError(err);
+        setPreflightError(error);
+        if ("notice" in error && error.notice.code === "clip_full_index_required") {
+          setIndexPage((page) => page && hasCompleteIndex(page) &&
+            indexMatchesStream(page, media.source, activeStreamIndex)
+            ? { ...page, status: "partial", frame_count: null }
+            : page);
+        }
       }
     } finally {
       if (preflightOperation.current === operation) {
@@ -758,7 +814,7 @@ export function App({
         setCheckingExport(false);
       }
     }
-  }, [activeStreamIndex, form, formatErrorNotice, indexPage, media, settings.output_directory, transport]);
+  }, [activeStreamIndex, form, indexPage, livePreflightBlocked, media, settings.output_directory, transport]);
 
   const handleStartExport = useCallback(async () => {
     if (!plan) return;
@@ -786,9 +842,9 @@ export function App({
       showToast(t.toasts.taskStarted(snapshot.task_id));
       if (transport.mode === "live") setPlanStale("used");
     } catch (err) {
-      setExportError(formatErrorNotice(err));
+      setExportError(toUiError(err));
     }
-  }, [acceptedConfirmations, formatErrorNotice, media?.identity.path, plan, showToast, t.toasts, transport]);
+  }, [acceptedConfirmations, media?.identity.path, plan, showToast, t.toasts, transport]);
 
   const handleRetryTask = useCallback(
     async (taskId: string) => {
@@ -799,10 +855,10 @@ export function App({
         setAcceptedConfirmations({});
         setExportError(null);
       } catch (err) {
-        setExportError(formatErrorNotice(err));
+        setExportError(toUiError(err));
       }
     },
-    [formatErrorNotice, transport],
+    [transport],
   );
 
   // Global Keyboard Shortcuts (SPEC §3.3)
@@ -810,7 +866,8 @@ export function App({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableOrComposing(event)) return;
+      if (event.defaultPrevented || isEditableOrComposing(event)) return;
+      if (event.key === " " && (event.target as HTMLElement | null)?.closest?.("button")) return;
       if (pickerState.open || jumpOpen || settingsOpen || aboutOpen || clipboardOpen || inspectedTaskId) {
         return;
       }
@@ -882,7 +939,11 @@ export function App({
           if (media) setJumpOpen(true);
           break;
         case "preflight":
-          if (media) void handleRunPreflight();
+          if (media) {
+            setIsFullscreen(false);
+            if (livePreflightBlocked) navigateToPanel("fc-export");
+            else void handleRunPreflight();
+          }
           break;
         case "open_file":
           setPickerState({ open: true, mode: "open_file", target: "open_media" });
@@ -906,6 +967,7 @@ export function App({
     handleStep,
     inspectedTaskId,
     jumpOpen,
+    livePreflightBlocked,
     media,
     pickerState.open,
     plan,
@@ -972,25 +1034,80 @@ export function App({
     }
   };
 
+  const canBuildFullIndex = Boolean(transport.startFullIndex && media && activeStreamIndex !== null &&
+    !mediaOperation && !startingFullIndex && !indexPage?.indexing && !indexPage?.limit_reached &&
+    !hasCompleteIndex(indexPage));
+
   const buildFullIndex = async () => {
-    if (!media || activeStreamIndex === null || !transport.startFullIndex) return;
+    if (!canBuildFullIndex || !media || activeStreamIndex === null || !transport.startFullIndex ||
+        fullIndexStart.current !== null) return;
     const generation = mediaGeneration.current;
+    fullIndexStart.current = generation;
+    setStartingFullIndex(true);
     try {
       const page = await transport.startFullIndex({ source: media.source, stream_index: activeStreamIndex });
-      if (mediaGeneration.current === generation) {
-        setIndexPage(page);
-        setSeekRetry(null);
-        setStatusWarning(null);
+      if (mediaGeneration.current !== generation) return;
+      if (!indexMatchesStream(page, media.source, activeStreamIndex)) return;
+      setIndexPage(page);
+      setSeekRetry(null);
+      setStatusWarning(null);
+      const code = preflightError && "notice" in preflightError ? preflightError.notice.code : null;
+      if (page.indexing || hasCompleteIndex(page)) {
+        if (code === "clip_full_index_required" || code === "still_frame_number_pending") {
+          setPreflightError((current) => current === preflightError ? null : current);
+        }
       }
     } catch (error) {
       if (mediaGeneration.current === generation) setStatusWarning(formatErrorNotice(error));
+    } finally {
+      if (fullIndexStart.current === generation) {
+        fullIndexStart.current = null;
+        setStartingFullIndex(false);
+      }
     }
   };
 
+  const changeExportForm = (patch: Partial<ExportFormState>) => {
+    preflightOperation.current?.abort();
+    setPreflightError(null);
+    setExportError(null);
+    setForm((prev) => ({ ...prev, ...patch }));
+    if (plan) setPlanStale("changed");
+  };
+  const rawRecoveryPlanId = !isMock && planStale === "used" && plan?.request.kind === "still" &&
+    plan.request.format === "png" && form.kind === "still" && form.stillFormat === "png" &&
+    supportsNativeStillLayout(activeVideoStream) && media?.source.source_id === plan.request.source.source_id &&
+    media.source.revision === plan.request.source.revision && activeStreamIndex === plan.request.stream_index
+    ? plan.plan_id : undefined;
+
+  const navigateToPanel = useCallback((id: string) => {
+    setCompactPane(id === "fc-media-panel" ? "preview" : "export");
+    revealPanel(id);
+  }, []);
+
+  // Only reveal a new result, never each progress tick or confirmation change.
+  useEffect(() => {
+    if (plan) navigateToPanel("fc-plan");
+  }, [navigateToPanel, plan]);
+  useEffect(() => {
+    if (taskList.length) navigateToPanel("fc-queue");
+  }, [navigateToPanel, taskList.length]);
+  useEffect(() => {
+    if (preflightError) navigateToPanel("fc-preflight-error");
+    else if (exportError) navigateToPanel("fc-export-error");
+  }, [exportError, navigateToPanel, preflightError]);
+
+  const inspectorExportBadge: "error" | "plan" | "queue" | null =
+    preflightError || exportError ? "error" : plan ? "plan" : taskList.length > 0 ? "queue" : null;
+
   return (
     <I18nContext.Provider value={{ locale: settings.locale, t }}>
-      <div className="fc-shell">
+      <div className="fc-shell" data-empty={!media} data-queue={taskList.length > 0}>
         <TopBar
+          shortcut={formatShortcutLabel(bindings.open_file)}
+          onNavigate={media && !isFullscreen ? navigateToPanel : undefined}
+          activePane={compactPane}
+          exportBadge={inspectorExportBadge}
           mode={transport.mode}
           filename={filename}
           devSimOpen={devSimOpen}
@@ -1004,6 +1121,9 @@ export function App({
         <main className="fc-workspace">
           <div
             id="fc-media-panel"
+            tabIndex={-1}
+            role="region"
+            aria-label={t.panelPreviewTitle}
             className="fc-panel fc-panel--left"
             style={{ width: isFullscreen ? "100%" : `${Math.round(splitRatio * 100)}%` }}
           >
@@ -1052,13 +1172,14 @@ export function App({
                   onClick={() => void requestFramePreview(media, activeStreamIndex, seekRetry.target, previewQuality, true)}>
                   {t.indexOptions.expand}
                 </button>}
-                <button type="button" className="fc-btn fc-btn--sm" onClick={() => void buildFullIndex()}>
+                <button type="button" className="fc-btn fc-btn--sm" disabled={!canBuildFullIndex} onClick={() => void buildFullIndex()}>
                   {t.indexOptions.buildFull}
                 </button>
               </div>
             )}
 
             <PreviewViewport
+              openShortcut={formatShortcutLabel(bindings.open_file)}
               media={media}
               preview={preview}
               previewImageUrl={resolvePreviewImageUrl(preview?.image ?? null, previewHandleResolver)}
@@ -1091,6 +1212,7 @@ export function App({
             />
 
             <TransportDeck
+              shortcuts={bindings}
               index={indexPage}
               currentFrame={preview?.frame ?? null}
               originTick={originTick ?? null}
@@ -1130,13 +1252,36 @@ export function App({
                 showToast(t.toasts.markedOut(currentFrameNumber));
               }}
               onOpenJumpDialog={() => setJumpOpen(true)}
+              canGrabCurrentFrame={currentFrameNumber !== null || (!isMock && timelinePosition !== null)}
+              onGrabCurrentFrame={() => {
+                if (currentFrameNumber !== null) {
+                  changeExportForm({
+                    kind: "still",
+                    targetMode: "single",
+                    addressKind: "frame",
+                    singleTarget: String(currentFrameNumber),
+                  });
+                  showToast(t.toasts.grabbedFrame(`#${currentFrameNumber}`));
+                  navigateToPanel("fc-export");
+                } else if (!isMock && timelinePosition !== null) {
+                  const timeText = timelinePosition.toFixed(9);
+                  changeExportForm({
+                    kind: "still",
+                    targetMode: "single",
+                    addressKind: "time",
+                    singleTarget: timeText,
+                  });
+                  showToast(t.toasts.grabbedFrame(timeText));
+                  navigateToPanel("fc-export");
+                }
+              }}
             />
 
             {indexPage?.on_demand ? (
               <TimeTimeline duration={timelineDuration} position={timelinePosition} preview={preview}
                 onSeek={seekByTime} onLast={() => void handleJumpLast()}
                 onStep={(direction) => void handleStep(stepGear * direction)}
-                onBuildFull={() => void buildFullIndex()} />
+                onBuildFull={canBuildFullIndex ? () => void buildFullIndex() : undefined} />
             ) : <FrameTimeline
               media={media}
               index={indexPage}
@@ -1204,7 +1349,48 @@ export function App({
                 className="fc-panel fc-panel--right"
                 style={{ width: `${Math.round((1 - splitRatio) * 100)}%` }}
               >
+                {media && (plan || taskList.length > 0 || preflightError || exportError) && (
+                  <nav className="fc-inspector-nav" aria-label={t.panelExportTitle}>
+                    <FcButton size="sm" variant="ghost" onClick={() => navigateToPanel("fc-export")}>
+                      {t.workspace.inspectorSettings}
+                    </FcButton>
+                    {(plan || preflightError || exportError) && (
+                      <FcButton
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          navigateToPanel(
+                            preflightError
+                              ? "fc-preflight-error"
+                              : exportError && !plan
+                                ? "fc-export-error"
+                                : "fc-plan",
+                          )
+                        }
+                      >
+                        <span>{t.workspace.inspectorPlan}</span>
+                        {(preflightError || exportError || plan?.status === "blocked") ? (
+                          <span className="fc-inspector-nav__dot fc-inspector-nav__dot--error" aria-hidden="true" />
+                        ) : plan?.status === "needs_confirmation" ? (
+                          <span className="fc-inspector-nav__dot fc-inspector-nav__dot--warn" aria-hidden="true" />
+                        ) : plan?.status === "ready" ? (
+                          <span className="fc-inspector-nav__dot fc-inspector-nav__dot--ready" aria-hidden="true" />
+                        ) : null}
+                      </FcButton>
+                    )}
+                    {taskList.length > 0 && (
+                      <FcButton size="sm" variant="ghost" onClick={() => navigateToPanel("fc-queue")}>
+                        <span>{t.workspace.inspectorTasks}</span>
+                        <span className="fc-mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                          ({taskList.length})
+                        </span>
+                      </FcButton>
+                    )}
+                  </nav>
+                )}
                 <ExportPanel
+                  onShowTasks={taskList.length ? () => navigateToPanel("fc-queue") : undefined}
+                  shortcut={formatShortcutLabel(bindings.preflight)}
                   live={!isMock}
                   hasCurrentPreview={!isMock && timelinePosition !== null}
                   checking={checkingExport}
@@ -1216,11 +1402,7 @@ export function App({
                   currentFrameNumber={currentFrameNumber}
                   defaultOutputDirectory={settings.output_directory}
                   form={form}
-                  onChangeForm={(patch) => {
-                    preflightOperation.current?.abort();
-                    setForm((prev) => ({ ...prev, ...patch }));
-                    if (plan) setPlanStale("changed");
-                  }}
+                  onChangeForm={changeExportForm}
                   onFillCurrentSingle={() => {
                     if (currentFrameNumber !== null) {
                       setForm((prev) => ({ ...prev, addressKind: "frame", singleTarget: String(currentFrameNumber) }));
@@ -1251,25 +1433,30 @@ export function App({
                       target: asDefault ? "settings_default" : "export_override",
                     })
                   }
+                  onBuildFullIndex={canBuildFullIndex ? () => void buildFullIndex() : undefined}
                   onRunPreflight={() => void handleRunPreflight()}
                   preflightError={preflightError}
                   planStale={planStale === "changed"}
                 />
 
                 <ExportPlanCard
+                  onEdit={() => navigateToPanel("fc-export")}
                   plan={plan}
                   index={indexPage}
                   precision={settings.precision}
                   stale={planStale}
                   acceptedConfirmations={acceptedConfirmations}
-                  onToggleConfirmation={(id, checked) =>
-                    setAcceptedConfirmations((prev) => ({ ...prev, [id]: checked }))
-                  }
+                  onToggleConfirmation={(id, checked) => {
+                    setExportError(null);
+                    setAcceptedConfirmations((prev) => ({ ...prev, [id]: checked }));
+                  }}
                   onStartExport={() => void handleStartExport()}
                   exportError={exportError}
+                  preservesRpu={!isMock && Boolean(liveClipAvailability?.preservesRpu)}
                 />
 
                 <TaskQueuePanel
+                  onEdit={media ? () => navigateToPanel("fc-export") : undefined}
                   tasks={taskList}
                   onCancelTask={(id) =>
                     void transport
@@ -1278,10 +1465,15 @@ export function App({
                         setTasks((previous) => mergeTaskSnapshot(previous, snapshot));
                         if (isMock) showToast(t.toasts.taskCancelled(id));
                       })
-                      .catch((e) => setExportError(formatErrorNotice(e)))
+                      .catch((e) => setExportError(toUiError(e)))
                   }
                   onRetryTask={(id) => void handleRetryTask(id)}
                   onInspectTask={(task) => setInspectedTaskId(task.snapshot.task_id)}
+                  rawRecoveryPlanId={rawRecoveryPlanId}
+                  onSwitchFailedPngToRaw={() => {
+                    changeExportForm({ stillMode: "native_pixels", stillFormat: "raw" });
+                    navigateToPanel("fc-export");
+                  }}
                 />
               </div>
             </>

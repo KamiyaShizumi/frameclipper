@@ -56,10 +56,25 @@ export const en: Dictionary = {
   retry: "Retry",
   details: "Details",
   emptyStateTitle: "Inspect a video frame by frame",
-  emptyStateHint: "Choose a video file or drop it here to begin.",
+  emptyStateHint: "Select a frame or mark a range, then check the export before saving.",
+  workspace: {
+    preview: "Preview",
+    export: "Export",
+    timecode: "Timecode",
+    advanced: "More options",
+    editExport: "Export settings",
+    chooseFolder: "Choose a folder",
+    sectionTarget: "Target & Range",
+    sectionFormat: "Format & Media",
+    sectionDestination: "Destination",
+    inspectorSettings: "Settings",
+    inspectorPlan: "Preflight",
+    inspectorTasks: "Tasks",
+    timelineLabel: "Timeline",
+  },
   panelResize: "Resize the preview pane",
   dropNotFixture: "Simulated mode only includes C:\\FrameClipperFixtures\\Theater.mkv.",
-  panelPreviewTitle: "Panel 1 - Video Preview & Timeline",
+  panelPreviewTitle: "Preview & timeline",
   panelExportTitle: "Extraction & Export",
   toasts: {
     markedIn: (frame) => `In point set to frame #${frame}`,
@@ -70,6 +85,7 @@ export const en: Dictionary = {
     copied: "Copied to clipboard",
     streamSwitched: (index) => `Active video stream switched to #${index}`,
     indexCompleted: "Frame indexing complete",
+    grabbedFrame: (label) => `Still target set to ${label}`,
   },
   mediaSummary: {
     container: "Container",
@@ -148,6 +164,7 @@ export const en: Dictionary = {
     markIn: "In",
     markOut: "Out",
     jumpTo: "Jump",
+    grabCurrentFrame: "Grab Frame",
     precisionMs: "ms",
     precisionUs: "μs",
     frameCounter: "Frame",
@@ -194,8 +211,19 @@ export const en: Dictionary = {
     losslessImageMode: "Lossless Image",
     nativePixelsMode: "Native Pixels",
     stillFormat: "Format",
-    hdrPngHint: "HDR PNG uses a verified 10-bit BT.2020/PQ base layer. It saves 16-bit RGB and retains available static HDR metadata.",
-    rpuHint: "Verified Dolby Vision dynamic metadata (RPU) for the selected frame is saved separately as .rpu and JSON files.",
+    stillFormatPngHdrLabel: "PNG (16-bit HDR)",
+    stillFormatDescPngSdr: "Lossless RGB image at original dimensions",
+    stillFormatDescPngHdr: "16-bit RGB; preserves supported static HDR color info, no embedded RPU",
+    stillFormatDescPngHdrUnsupported: "Requires a confirmed 10-bit BT.2020/PQ base layer",
+    stillFormatDescSdrOnly: "SDR only",
+    stillFormatDescRaw: "Keeps native decoded pixel samples with companion JSON metadata",
+    stillFormatDescRawRpu: "Keeps native pixels and JSON; verified RPU archived as .rpu",
+    stillFormatUnavailableTitle: "Selected still format is unavailable for this source",
+    switchToRaw: "Switch to Native RAW",
+    switchToHdrPng: "Switch to 16-bit HDR PNG",
+    switchToStill: "Switch to Still Image",
+    hdrPngHint: "16-bit HDR PNG preserves supported static HDR color info (BT.2020/PQ, cICP / mDCV / cLLI), does not embed Dolby Vision RPU, and does not apply Dolby Vision rendering.",
+    rpuHint: "Neither PNG nor RAW embeds Dolby Vision RPU. Verified RPU for the selected frame is saved separately as matching .rpu and .json files.",
     allowDuplicates: "Keep duplicate mapped frames",
     allowDuplicatesHint: "Deduplicates by default while preserving first-seen order",
     clipStart: "Start",
@@ -208,8 +236,22 @@ export const en: Dictionary = {
     encoderAuto: "Auto (Match Source)",
     streamSelection: "Stream Selection",
     referenceStreamLocked: "Active reference",
-    clipDolbyHint: "Stream copy supports Dolby Vision Profile 8.1 MP4 with an HDR10-compatible base layer and preserves the source RPU data.",
-    clipProfile7Hint: "Dolby Vision Profile 7 clip export is unavailable. Use Still Image to archive verified RPU data for a selected frame.",
+    clipDolbyHint: "Stream copy supports Dolby Vision Profile 8.1 HEVC MP4 with an HDR10-compatible base layer without re-encoding, and preserves frame-by-frame RPU in the bitstream.",
+    clipProfile81ReadyBadge: "Ready for preflight",
+    clipProfile81ReadyTitle: "Dolby Vision Profile 8.1 stream copy",
+    clipProfile7Badge: "Profile 7 unsupported",
+    clipProfile7Title: "Dolby Vision Profile 7 clip export is unsupported",
+    clipProfile7Hint: "Dolby Vision Profile 7 clip export is unavailable. Switch to Still Image to see the formats available for this source.",
+    clipUnavailableBadge: "Clip copy unavailable",
+    clipContainerUnsupportedTitle: "Container unsupported for stream copy",
+    clipContainerUnsupportedHint: "This stream is Dolby Vision Profile 8.1, but stream copy currently requires an MP4 container (not QuickTime) and will not silently remux or re-encode.",
+    clipSourceUnsupportedTitle: "This source cannot be stream-copied as a clip",
+    clipSourceUnsupportedHint: "Stream copy currently supports only Dolby Vision Profile 8.1 HEVC MP4 with an HDR10-compatible base layer (preserving frame-by-frame RPU). Other sources are not silently converted; use Still Image instead.",
+    clipNeedsFullIndexTitle: "Full index required before clip export",
+    clipNeedsFullIndexHint: "Build the full index for this video to verify both clip boundaries.",
+    clipIndexLimitHint: "This video reached the 500,000-frame index limit, so a full index is unavailable for clip export.",
+    clipAudioUnsupportedHint: "Requires 48 kHz AAC-LC in MP4 with a 1/48000 time base and a mono or stereo layout.",
+    clipAudioMultipleHint: "Retain at most one AAC audio track and exclude the others.",
     clipScope: "Start on an IDR frame and end just before the next IDR or on the final frame. Retain one 48 kHz AAC-LC track if both boundaries align.",
     streamRetain: "Retain",
     streamExclude: "Exclude",
@@ -250,6 +292,7 @@ export const en: Dictionary = {
     rangeEvidenceVerified: "Verified",
     framesCount: "frames",
     remuxNoReencode: "Remux / Stream copy only — no re-encoding",
+    remuxPreservesRpu: "Stream copy without re-encoding — preserves frame-by-frame Dolby Vision RPU",
     willReencodeBanner: "Will re-encode",
     streamPlan: "Per-Stream Plan",
     aacCopy: (index: number, packets: number, rate: number, channels: number) =>
@@ -508,7 +551,7 @@ export const en: Dictionary = {
       case "raw_layout_unsupported":
         return {
           title: "Raw pixel layout unsupported",
-          description: "This pixel format is not yet verified for native RAW export. Switch to Lossless Image mode instead.",
+          description: "Still export supports yuv420p and yuv420p10le. Choose a video stream with one of these pixel formats.",
         };
       case "preview_cancelled":
         return { title: "Preview cancelled", description: "Switched to a newer target frame." };
@@ -521,19 +564,19 @@ export const en: Dictionary = {
       case "still_frame_number_pending":
         return { title: "Frame number needs verification", description: "Build the full index for this video and run preflight again." };
       case "hdr_png_unavailable":
-        return { title: "This HDR signal cannot be exported as PNG", description: "HDR PNG requires a verified 10-bit BT.2020/PQ base layer. Choose Native Pixels and RAW for this source." };
+        return { title: "This HDR signal cannot be exported as PNG", description: "16-bit HDR PNG requires a verified limited-range 10-bit BT.2020/PQ base layer." };
       case "hdr_png_metadata_unconfirmed":
-        return { title: "The HDR labels could not be verified", description: "The selected frame did not provide the expected color signal or valid static metadata. Choose Native Pixels and RAW." };
+        return { title: "The HDR labels could not be verified", description: "The selected frame did not provide the expected color signal or valid static metadata. Choose another frame and run preflight again." };
       case "still_hdr_png_base_layer":
-        return { title: "Confirm 16-bit HDR PNG", description: "The BT.2020/PQ base layer becomes full-range RGB. Available static HDR metadata is checked against the source. The image does not apply Dolby Vision rendering." };
+        return { title: "Confirm 16-bit HDR PNG", description: "The BT.2020/PQ base layer becomes full-range 16-bit RGB and retains supported static HDR color metadata. It does not embed Dolby Vision RPU or apply Dolby Vision rendering." };
       case "dovi_rpu_unconfirmed":
         return { title: "The Dolby Vision RPU could not be matched", description: "The export requires one confirmed HEVC access unit at the selected frame’s PTS. Check the source’s container and time stamps, or choose another frame." };
       case "still_dovi_sidecar":
-        return { title: "Archive the original Dolby Vision RPU", description: "When the frame carries an RPU, its original NAL bytes are saved in a matching .rpu file. JSON records the source profile, time and SHA-256. Enhancement-layer video and Dolby Vision playback are outside this still export." };
+        return { title: "Archive the original Dolby Vision RPU", description: "Neither PNG nor RAW embeds RPU. When the frame carries an RPU, its original NAL bytes are saved separately in a matching .rpu file and JSON records the source profile, time, and SHA-256. Enhancement-layer video and Dolby Vision playback are outside this still export." };
       case "still_format_unavailable":
         return { title: "Format unavailable", description: "Choose native RAW or a supported SDR PNG, PPM, or PAM combination." };
       case "still_sdr_only":
-        return { title: "This format is limited to SDR", description: "Choose Native Pixels and RAW for HDR sources." };
+        return { title: "This format is limited to SDR", description: "PPM and PAM support SDR frames only. Check the available formats for this source." };
       case "still_rgb_conversion":
         return { title: "Confirm conversion to RGB", description: "Original dimensions are kept. YUV is resampled to RGB at 8 bits per channel for 8-bit sources or 16 for 10-bit sources. The output is verified against the converted pixels." };
       case "still_pnm_metadata_limits":
@@ -557,7 +600,7 @@ export const en: Dictionary = {
       case "export_target_limit":
         return { title: "Up to 500 frames per export", description: "Split longer exports into smaller batches." };
       case "clip_profile_unsupported":
-        return { title: "This video cannot be copied as a clip", description: "Choose a Dolby Vision Profile 8.1 video in MP4 with an HDR10-compatible base layer." };
+        return { title: "This video cannot be copied as a clip", description: "Stream copy supports only Dolby Vision Profile 8.1 HEVC MP4 with an HDR10-compatible base layer (preserving frame-by-frame RPU). Profile 7 and other formats are not silently converted." };
       case "clip_mode_unsupported":
         return { title: "This clip mode is unavailable", description: "Use stream copy to MP4 with the original video encoding." };
       case "clip_video_only":
@@ -590,6 +633,76 @@ export const en: Dictionary = {
         return { title: "Export unavailable", description: "This development build supports opening media, frame navigation, and preview." };
       case "directory_too_large":
         return { title: "Too many items in this folder", description: "Choose a smaller folder or enter the full path to a media file." };
+      case "output_name_too_long":
+        return { title: "Source filename is too long", description: "Adding the export suffix exceeds the path limit. Shorten the source filename and retry." };
+      case "output_conflicts":
+        return { title: "Too many output name conflicts", description: "Too many existing files in the target folder match this selection. Clean up or pick another folder." };
+      case "output_sequence_busy":
+        return { title: "Export numbering is busy", description: "Another export is reserving an output number. Please try again shortly." };
+      case "raw_dimensions_unknown":
+        return { title: "Frame dimensions unknown", description: "The selected frame has no confirmed dimensions for native RAW export." };
+      case "raw_size_limit":
+        return { title: "Frame exceeds RAW size limit", description: "The frame dimensions exceed the RAW decoder limit." };
+      case "raw_verification_failed":
+        return { title: "RAW verification failed", description: "The decoded RAW data differs from its layout or the reference frame." };
+      case "still_metadata_unavailable":
+        return { title: "Still metadata unavailable", description: "The frame has no source PTS or falls outside the metadata probe range." };
+      case "still_output_invalid":
+        return { title: "Invalid still output", description: "The generated image header or raster length did not match expectations." };
+      case "task_retry_unavailable":
+        return { title: "Retry unavailable", description: "Only failed, cancelled, or interrupted exports can be planned again." };
+      case "media_decode_reported_error":
+        return { title: "Media decoder reported an error", description: "The decoder reported errors while reading this frame. Check the source file or choose a nearby frame." };
+      case "frame_index_limit":
+        return { title: "500,000-frame index limit reached", description: "The index supports up to 500,000 frames; later frames are not included in the full index." };
+      case "host_busy":
+        return { title: "Media service is busy", description: "Another request is running in the media service. Please try again." };
+      case "file_required":
+        return { title: "Select a media file", description: "The selected path is not a valid local media file." };
+      case "local_path_required":
+        return { title: "Local path required", description: "Select a file or folder on a local drive." };
+      case "no_decoded_frames":
+        return { title: "No decoded frames", description: "No video frames could be decoded from the selected stream or interval." };
+      case "pixel_format_unknown":
+        return { title: "Pixel format unknown", description: "The video frame does not report a recognized pixel format." };
+      case "stream_index_invalid":
+        return { title: "Invalid stream index", description: "The selected stream does not exist in this media file." };
+      case "invalid_request":
+        return { title: "Invalid request", description: "One or more export or preview parameters are incomplete or invalid." };
+      case "settings_conflict":
+        return { title: "Settings conflict", description: "Settings changed elsewhere. Reload and try again." };
+      case "settings_invalid":
+        return { title: "Invalid settings", description: "One or more settings values were rejected." };
+      case "frame_duration_unresolved":
+        return { title: "Frame duration unresolved", description: "The selected frame has no confirmed duration." };
+      case "frame_stream_mismatch":
+        return { title: "Frame stream mismatch", description: "The index or preview result does not match the active video stream." };
+      case "frame_hash_invalid":
+        return { title: "Invalid frame hash", description: "The decoded frame digest format is invalid." };
+      case "timeline_gap":
+        return { title: "Timeline gap detected", description: "Timestamps contain an unexpected gap across adjacent frames." };
+      case "timeline_inferred":
+        return { title: "Inferred timestamps", description: "The stream lacks reliable PTS values for exact boundary verification." };
+      case "timeline_unresolved":
+        return { title: "Timeline unresolved", description: "The frame's exact timeline position could not be confirmed." };
+      case "timestamp_ambiguous":
+        return { title: "Ambiguous timestamp", description: "Multiple frames match the same timestamp." };
+      case "tool_failed":
+        return { title: "Media tool failed", description: "The underlying media tool exited with an error. Check the task log." };
+      case "tool_timeout":
+        return { title: "Media tool timed out", description: "The media tool did not finish in time. Retry or choose a smaller range." };
+      case "tool_output_limit":
+        return { title: "Media tool output limit exceeded", description: "The media tool output exceeded the allowed buffer." };
+      case "tool_output_invalid":
+        return { title: "Invalid media tool output", description: "The media tool output could not be parsed." };
+      case "tool_version_mismatch":
+        return { title: "Media tool version mismatch", description: "The bundled media tool version does not match expectations." };
+      case "tool_checksum_mismatch":
+        return { title: "Media tool checksum mismatch", description: "The bundled media tool failed integrity verification." };
+      case "tool_start_failed":
+        return { title: "Media tool failed to start", description: "Could not launch the bundled media tool. Check the installation folder." };
+      case "cancelled":
+        return { title: "Cancelled", description: "The operation was cancelled." };
       default:
         return { title: notice.code, description: JSON.stringify(d) };
     }

@@ -37,7 +37,6 @@ export function MediaSummaryBar({
   const activeStream =
     timedVideos.find((s) => s.index === activeVideoStreamIndex) ?? timedVideos[0] ?? null;
 
-  const filename = media.identity.path.split(/[\\/]/).at(-1) ?? media.identity.path;
   const containerName =
     typeof media.format.format_name === "string" ? media.format.format_name : t.unknown;
   const durationStr =
@@ -52,22 +51,19 @@ export function MediaSummaryBar({
   return (
     <section className="fc-summary" aria-label={t.panelPreviewTitle}>
       <div className="fc-summary__row">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-          <strong className="fc-mono" style={{ fontSize: 13 }}>
-            {filename}
-          </strong>
-          {activeStream && (
-            <span className="fc-mono" style={{ fontSize: 12, color: "var(--aqua-700)", fontWeight: 600 }}>
-              {activeStream.codec ?? t.unknown} / {resolutionText} /{" "}
-              {typeof pixFmt === "string" ? pixFmt : t.unknown}
-            </span>
-          )}
+        <div className="fc-summary__primary">
+          {activeStream && <>
+            <strong className="fc-summary__chip fc-summary__chip--strong">{resolutionText}</strong>
+            <span className="fc-summary__chip">{activeStream.codec?.toUpperCase() ?? t.unknown}</span>
+            <span className="fc-summary__chip">{typeof pixFmt === "string" ? pixFmt : t.unknown}</span>
+          </>}
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          {timedVideos.length > 0 && activeStream && (
-            <div style={{ width: 195 }}>
+        <div className="fc-summary__actions">
+          {timedVideos.length > 1 && activeStream && (
+            <div className="fc-summary__stream">
               <FcSelect
+                tone="hud"
                 ariaLabel={t.mediaSummary.activeVideoStream}
                 value={String(activeStream.index)}
                 options={timedVideos.map((v) => ({
@@ -81,6 +77,9 @@ export function MediaSummaryBar({
           )}
           <FcButton
             size="sm"
+            variant="hud"
+            aria-expanded={expanded}
+            aria-controls={expanded ? "fc-source-details" : undefined}
             icon={expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
             onClick={() => setExpanded((v) => !v)}
           >
@@ -89,34 +88,33 @@ export function MediaSummaryBar({
         </div>
       </div>
 
-      <div className="fc-spec-strip">
-        <span className="fc-spec-strip__item">
-          <span>{t.mediaSummary.container}</span>
-          <strong className="fc-mono">{containerName}</strong>
-        </span>
-        <span className="fc-spec-strip__sep" aria-hidden="true">|</span>
-        <span className="fc-spec-strip__item">
-          <span>{t.mediaSummary.duration}</span>
-          <strong className="fc-mono">{durationStr}</strong>
-        </span>
-        <span className="fc-spec-strip__sep" aria-hidden="true">|</span>
-        <span className="fc-spec-strip__item">
-          <span>{t.mediaSummary.size}</span>
-          <strong className="fc-mono">{formatBytes(media.identity.byte_length, t.unknown)}</strong>
-        </span>
-        <span className="fc-spec-strip__sep" aria-hidden="true">|</span>
-        <span className="fc-spec-strip__item fc-mono">
-          {t.mediaSummary.streamSummaryCompact(timedVideos.length, audios.length, subtitles.length, covers.length)}
-        </span>
-        <span className="fc-spec-strip__sep" aria-hidden="true">|</span>
-        <span className="fc-spec-strip__item">
-          <span>{t.mediaSummary.chapters}</span>
-          <strong className="fc-mono">{media.chapters.length}</strong>
-        </span>
-      </div>
-
       {expanded && (
-        <div className="fc-summary__details">
+        <div id="fc-source-details" className="fc-summary__details" tabIndex={0}>
+          <div className="fc-spec-strip">
+            <span className="fc-spec-strip__item">
+              <span>{t.mediaSummary.container}</span>
+              <strong className="fc-mono">{containerName}</strong>
+            </span>
+            <span className="fc-spec-strip__sep" aria-hidden="true">|</span>
+            <span className="fc-spec-strip__item">
+              <span>{t.mediaSummary.duration}</span>
+              <strong className="fc-mono">{durationStr}</strong>
+            </span>
+            <span className="fc-spec-strip__sep" aria-hidden="true">|</span>
+            <span className="fc-spec-strip__item">
+              <span>{t.mediaSummary.size}</span>
+              <strong className="fc-mono">{formatBytes(media.identity.byte_length, t.unknown)}</strong>
+            </span>
+            <span className="fc-spec-strip__sep" aria-hidden="true">|</span>
+            <span className="fc-spec-strip__item fc-mono">
+              {t.mediaSummary.streamSummaryCompact(timedVideos.length, audios.length, subtitles.length, covers.length)}
+            </span>
+            <span className="fc-spec-strip__sep" aria-hidden="true">|</span>
+            <span className="fc-spec-strip__item">
+              <span>{t.mediaSummary.chapters}</span>
+              <strong className="fc-mono">{media.chapters.length}</strong>
+            </span>
+          </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginBottom: 8 }}>
             <span>
               <strong>{t.mediaSummary.toolVersion}:</strong>{" "}

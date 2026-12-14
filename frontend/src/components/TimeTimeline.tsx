@@ -11,7 +11,7 @@ interface TimeTimelineProps {
   onSeek: (seconds: string) => void;
   onLast: () => void;
   onStep: (direction: -1 | 1) => void;
-  onBuildFull: () => void;
+  onBuildFull?: () => void;
 }
 
 function clock(seconds: number) {
@@ -51,11 +51,29 @@ export function TimeTimeline({ duration, position, preview, onSeek, onLast, onSt
 
   if (!valid) return (
     <div className="fc-time-timeline">
-      <button className="fc-btn fc-btn--sm" type="button" onClick={onBuildFull}>{t.indexOptions.buildFull}</button>
+      <button className="fc-btn fc-btn--sm" type="button" onClick={onBuildFull} disabled={!onBuildFull}>{t.indexOptions.buildFull}</button>
     </div>
   );
   return (
     <div className="fc-time-timeline">
+      <div className="fc-time-timeline__header">
+        <div className="fc-time-timeline__readout">
+          <span className="fc-time-timeline__title">{t.workspace.timelineLabel}</span>
+          <span className="fc-time-timeline__pos fc-mono">
+            {preview ? clock(shown) : "--:--:--"} / {clock(duration)}
+          </span>
+        </div>
+        <button className="fc-btn fc-btn--sm fc-btn--ghost fc-time-timeline__full" type="button" onClick={onBuildFull} disabled={!onBuildFull}>
+          {t.indexOptions.buildFull}
+        </button>
+      </div>
+      <div className="fc-time-timeline__ruler fc-mono" aria-hidden="true">
+        <span>{clock(0)}</span>
+        <span>{clock(duration * 0.25)}</span>
+        <span>{clock(duration * 0.5)}</span>
+        <span>{clock(duration * 0.75)}</span>
+        <span>{clock(duration)}</span>
+      </div>
       <div
         className="fc-time-timeline__track"
         role="slider"
@@ -107,20 +125,13 @@ export function TimeTimeline({ duration, position, preview, onSeek, onLast, onSt
           commit(next);
         }}
       >
+        <span className="fc-time-timeline__elapsed" aria-hidden="true" style={{ width: `${100 * shown / duration}%` }} />
         <span
           className={"fc-time-timeline__marker" + (dragPosition !== null ? " fc-time-timeline__marker--drag" : "")}
           aria-hidden="true"
           style={{ left: `${100 * shown / duration}%` }}
         />
       </div>
-      <div className="fc-time-timeline__labels fc-mono" aria-hidden="true">
-        <span>{clock(0)}</span>
-        <span>{preview ? clock(shown) : "--:--:--"}</span>
-        <span>{clock(duration)}</span>
-      </div>
-      <button className="fc-btn fc-btn--sm fc-time-timeline__full" type="button" onClick={onBuildFull}>
-        {t.indexOptions.buildFull}
-      </button>
     </div>
   );
 }

@@ -25,7 +25,7 @@ void (async () => {
         !document.querySelector(".fc-panel--right input[readonly]")) {
       throw new Error("The Windows workspace exposed fixture controls");
     }
-    open.click();
+    document.querySelector(".fc-stage__empty .fc-btn").click();
     const input = await waitFor(() => document.querySelector('[role="dialog"] input.fc-mono'), "the file picker");
     await waitFor(() => document.querySelector('[role="listbox"] [role="option"]'), "the initial directory listing");
     const enterPath = (value) => {
@@ -129,8 +129,8 @@ void (async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(clipEnd, "2");
     clipEnd.dispatchEvent(new Event("input", { bubbles: true }));
     await new Promise(requestAnimationFrame);
-    button(right, "Run Preflight").click();
-    await waitFor(() => right.innerText.includes("This video cannot be copied as a clip"), "ineligible clip feedback");
+    await waitFor(() => right.innerText.includes("This source cannot be stream-copied as a clip")
+      && button(right, "Run Preflight")?.disabled, "ineligible clip guard");
     if (button(right, "Start Export")) throw new Error("The ineligible clip exposed a start button");
     button(right, "Still Image").click();
     await waitFor(() => !right.querySelector('input[aria-label="End"]'), "still-image controls restored");

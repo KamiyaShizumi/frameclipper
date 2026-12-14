@@ -2,11 +2,13 @@
 
 import React, { useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Copy, Expand, FolderOpen, Maximize2, Minimize2, RotateCcw } from "lucide-react";
+import appIconUrl from "../../../art/icons/previews/A01/128.png";
 import type { MediaSource, PreviewResult } from "../core/contract.ts";
 import { useI18n } from "../i18n/index.tsx";
 import { FcBadge, FcButton, FcSelect, FcSwitch } from "./ui/index.ts";
 
 export interface PreviewViewportProps {
+  openShortcut: string;
   media: MediaSource | null;
   preview: PreviewResult | null;
   previewImageUrl: string | null;
@@ -26,6 +28,7 @@ export interface PreviewViewportProps {
 }
 
 export function PreviewViewport({
+  openShortcut,
   media,
   preview,
   previewImageUrl,
@@ -169,10 +172,11 @@ export function PreviewViewport({
       >
         {!media ? (
           <div className="fc-stage__empty">
-            <p className="fc-stage__empty-title">{t.emptyStateTitle}</p>
+            <img src={appIconUrl} alt="" width="88" height="88" />
+            <h1 className="fc-stage__empty-title">{t.emptyStateTitle}</h1>
             <p className="fc-stage__empty-hint">{t.emptyStateHint}</p>
             <FcButton variant="aqua" size="md" icon={<FolderOpen size={15} />} onClick={onOpenMedia}>
-              {t.openMedia}
+              {t.openMedia} <kbd className="fc-kbd">{openShortcut}</kbd>
             </FcButton>
           </div>
         ) : preview && previewImageUrl ? (

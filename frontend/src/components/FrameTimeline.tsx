@@ -170,15 +170,24 @@ export function FrameTimeline({
   };
 
   const showPaging = Boolean(bounds && (bounds.first > 1 || index.indexed_through > bounds.last));
+  let workAreaLeft: number | null = null;
+  let workAreaWidth = 0;
+  if (clipInFrame !== null && clipOutFrame !== null && firstFrameNumber > 0) {
+    const low = Math.min(clipInFrame, clipOutFrame);
+    const high = Math.max(clipInFrame, clipOutFrame);
+    const startIdx = Math.max(0, low - firstFrameNumber);
+    const endIdx = Math.min(index.frames.length - 1, high - firstFrameNumber);
+    if (startIdx <= endIdx && endIdx >= 0 && startIdx < index.frames.length) {
+      workAreaLeft = offsets[startIdx];
+      workAreaWidth = Math.max(0, offsets[endIdx + 1] - FRAME_GAP - workAreaLeft);
+    }
+  }
 
   return (
     <div className="fc-timeline">
       <div className="fc-timeline__toolbar">
         <div className="fc-timeline__tools">
           <span className="fc-timeline__title">{t.timeline.title}</span>
-          <FcBadge tone="slate" className="fc-mono">
-            {zoom.toFixed(1)}×
-          </FcBadge>
           {showPaging && bounds && (
             <div className="fc-timeline__pager">
               <FcButton
@@ -206,13 +215,16 @@ export function FrameTimeline({
             </FcBadge>
           )}
         </div>
-        <div className="fc-timeline__pager">
+        <div className="fc-timeline__zoom">
           <FcButton
             size="sm"
             icon={<ZoomOut size={13} />}
             onClick={() => onChangeZoom(Math.max(1, Number((zoom / 1.5).toFixed(2))))}
             aria-label={t.timeline.zoomOut}
           />
+          <FcBadge tone="slate" className="fc-mono fc-timeline__zoom-badge">
+            {zoom.toFixed(1)}×
+          </FcBadge>
           <FcButton
             size="sm"
             icon={<ZoomIn size={13} />}
@@ -244,6 +256,13 @@ export function FrameTimeline({
         }}
       >
         <div className="fc-timeline__track" style={{ width: trackWidth + (partial ? 92 : 0) }}>
+          {workAreaLeft !== null && workAreaWidth > 0 && (
+            <div
+              className="fc-timeline__work-area"
+              aria-hidden="true"
+              style={{ left: workAreaLeft, width: workAreaWidth }}
+            />
+          )}
           {positions.map((position) => {
             const frame = index.frames[position];
             const width = offsets[position + 1] - offsets[position] - FRAME_GAP;

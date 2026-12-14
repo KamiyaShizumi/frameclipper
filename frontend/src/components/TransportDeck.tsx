@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  Camera,
   ChevronLeft,
   ChevronRight,
   Crosshair,
@@ -12,9 +13,12 @@ import {
 import { STEP_GEARS, type PreviewFrame, type IndexPage, type StepGear, type TimeBase } from "../core/contract.ts";
 import { formatRelativeTime } from "../core/time.ts";
 import { useI18n } from "../i18n/index.tsx";
-import { FcBadge, FcButton, FcSegmented } from "./ui/index.ts";
+import { Disclosure } from "./ui/Disclosure.tsx";
+import { formatShortcutLabel, GEAR_SHORTCUT_MAP, type DEFAULT_SHORTCUTS } from "../core/shortcuts.ts";
+import { FcBadge, FcButton, FcSegmented, FcSelect } from "./ui/index.ts";
 
 export interface TransportDeckProps {
+  shortcuts: typeof DEFAULT_SHORTCUTS;
   index: IndexPage | null;
   currentFrame: PreviewFrame | null;
   originTick: string | null;
@@ -32,19 +36,12 @@ export interface TransportDeckProps {
   onMarkIn: () => void;
   onMarkOut: () => void;
   onOpenJumpDialog: () => void;
+  onGrabCurrentFrame?: () => void;
+  canGrabCurrentFrame?: boolean;
 }
 
-const GEAR_KEYS: Record<StepGear, string> = {
-  1: "Q",
-  2: "W",
-  4: "E",
-  8: "R",
-  12: "T",
-  24: "Y",
-  30: "U",
-};
-
 export function TransportDeck({
+  shortcuts,
   index,
   currentFrame,
   originTick,
@@ -62,9 +59,12 @@ export function TransportDeck({
   onMarkIn,
   onMarkOut,
   onOpenJumpDialog,
+  onGrabCurrentFrame,
+  canGrabCurrentFrame = false,
 }: TransportDeckProps) {
   const { t } = useI18n();
   const hasMedia = Boolean(index && currentFrame);
+  const canMark = currentFrame?.number != null && hasMedia;
 
   const relTime = formatRelativeTime(currentFrame?.presentation_tick ?? null, originTick, timeBase, precision);
 
@@ -77,30 +77,31 @@ export function TransportDeck({
 
   return (
     <div className="fc-deck">
-      <div className="fc-deck__row">
-        <div className="fc-deck__telemetry">
-          <span className="fc-mono" style={{ fontSize: 15, fontWeight: 700 }}>
-            {relTime ?? "--:--:--.---"}
-          </span>
-          <FcSegmented
-            ariaLabel={t.settingsDialog.precisionLabel}
-            value={precision}
-            options={[
-              { value: "ms", label: t.transport.precisionMs },
-              { value: "us", label: t.transport.precisionUs },
-            ]}
-            onChange={onChangePrecision}
-          />
-          <span className="fc-mono" style={{ fontSize: 12, color: "var(--ink-secondary)" }}>
-            {t.transport.frameCounter}:{" "}
-            <strong>{currentFrame ? currentFrame.number === null ? t.indexOptions.pendingOrdinal : `#${currentFrame.number}` : "--"}</strong> / {totalLabel}
-          </span>
-          {currentFrame?.pts && timeBase && (
-            <span className="fc-mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
-              {t.transport.ptsLabel} {currentFrame.pts} ({timeBase.numerator}/{timeBase.denominator})
-            </span>
-          )}
-        </div>
+      <div className="fc-deck__row fc-deck__row--telemetry">
+        <Disclosure className="fc-deck__clock" label={t.workspace.timecode}
+          summary={<strong className="fc-mono">{relTime ?? "--:--:--.---"}</strong>}>
+          <div className="fc-deck__precision">
+            <FcSegmented
+              ariaLabel={t.settingsDialog.precisionLabel}
+              value={precision}
+              options={[
+                { value: "ms", label: t.transport.precisionMs },
+                { value: "us", label: t.transport.precisionUs },
+              ]}
+              onChange={onChangePrecision}
+            />
+            {currentFrame?.pts && timeBase && (
+              <span className="fc-mono">
+                {t.transport.ptsLabel} {currentFrame.pts} ({timeBase.numerator}/{timeBase.denominator})
+              </span>
+            )}
+          </div>
+        </Disclosure>
+        <span className="fc-deck__counter fc-mono">
+          {currentFrame?.number === null ? t.indexOptions.pendingOrdinal : <>
+            {t.transport.frameCounter}: <strong>{currentFrame ? `#${currentFrame.number}` : "--"}</strong> / {totalLabel}
+          </>}
+        </span>
 
         {index && (
           <FcBadge tone={index.status === "complete" ? "jade" : "amber"}>
@@ -109,10 +110,11 @@ export function TransportDeck({
         )}
       </div>
 
-      <div className="fc-deck__row">
-        <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
+      <div className="fc-deck__row fc-deck__bar">
+        <div className="fc-deck__controls fc-deck__transport">
           <FcButton
             size="sm"
+            variant="hud"
             icon={<SkipBack size={14} />}
             disabled={!hasMedia}
             onClick={onJumpFirst}
@@ -120,6 +122,7 @@ export function TransportDeck({
           />
           <FcButton
             size="sm"
+            variant="hud"
             icon={<ChevronLeft size={14} />}
             disabled={!hasMedia}
             onClick={() => onStep(-stepGear)}
@@ -137,6 +140,7 @@ export function TransportDeck({
           </FcButton>
           <FcButton
             size="sm"
+            variant="hud"
             icon={<ChevronRight size={14} />}
             disabled={!hasMedia}
             onClick={() => onStep(stepGear)}
@@ -145,39 +149,52 @@ export function TransportDeck({
           </FcButton>
           <FcButton
             size="sm"
+            variant="hud"
             icon={<SkipForward size={14} />}
             disabled={!hasMedia || index?.limit_reached === true}
             onClick={onJumpLast}
             aria-label={t.transport.lastFrame}
           />
+          <FcSelect
+            tone="hud"
+            className="fc-gears"
+            ariaLabel={t.transport.stepGearLabel}
+            value={String(stepGear)}
+            options={STEP_GEARS.map((gear) => ({
+              value: String(gear),
+              label: `${gear} ${t.transport.stepGearFrames}`,
+              description: formatShortcutLabel(shortcuts[GEAR_SHORTCUT_MAP[gear]]),
+            }))}
+            onChange={(next) => onSelectGear(Number(next) as StepGear)}
+          />
+        </div>
+        <div className="fc-deck__controls fc-deck__markers">
           {showExportMarkers && <>
-          <FcButton size="sm" variant="jade-outline" disabled={!hasMedia} onClick={onMarkIn}>
+          <FcButton size="sm" variant="hud" className="fc-deck__marker" disabled={!canMark} onClick={onMarkIn}>
             <span>{t.transport.markIn}</span>
-            <kbd className="fc-kbd">I</kbd>
+            <kbd className="fc-kbd">{formatShortcutLabel(shortcuts.mark_in)}</kbd>
           </FcButton>
-          <FcButton size="sm" variant="jade-outline" disabled={!hasMedia} onClick={onMarkOut}>
+          <FcButton size="sm" variant="hud" className="fc-deck__marker" disabled={!canMark} onClick={onMarkOut}>
             <span>{t.transport.markOut}</span>
-            <kbd className="fc-kbd">O</kbd>
+            <kbd className="fc-kbd">{formatShortcutLabel(shortcuts.mark_out)}</kbd>
           </FcButton>
           </>}
-          <FcButton size="sm" icon={<Crosshair size={13} />} disabled={!hasMedia} onClick={onOpenJumpDialog}>
+          <FcButton size="sm" variant="hud" icon={<Crosshair size={13} />} disabled={!hasMedia} onClick={onOpenJumpDialog}>
             <span>{t.transport.jumpTo}</span>
-            <kbd className="fc-kbd">Ctrl+G</kbd>
+            <kbd className="fc-kbd fc-deck__jump-key">{formatShortcutLabel(shortcuts.jump_dialog)}</kbd>
           </FcButton>
-        </div>
-
-        <div className="fc-gears" role="group" aria-label={t.transport.stepGearLabel}>
-          {STEP_GEARS.map((gear) => (
-            <button
-              key={gear}
-              type="button"
-              className="fc-gear-btn fc-mono"
-              aria-pressed={stepGear === gear}
-              onClick={() => onSelectGear(gear)}
+          {onGrabCurrentFrame && (
+            <FcButton
+              size="sm"
+              variant="hud"
+              className="fc-deck__grab"
+              icon={<Camera size={13} />}
+              disabled={!canGrabCurrentFrame}
+              onClick={onGrabCurrentFrame}
             >
-              {GEAR_KEYS[gear]}:{gear}
-            </button>
-          ))}
+              <span>{t.transport.grabCurrentFrame}</span>
+            </FcButton>
+          )}
         </div>
       </div>
     </div>

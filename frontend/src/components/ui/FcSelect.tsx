@@ -49,6 +49,11 @@ export function FcSelect<T extends string = string>({
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    rootRef.current?.querySelector('[data-highlighted="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [open, highlighted]);
+
   const moveHighlight = (delta: number) => {
     if (options.length === 0) return;
     let next = highlighted;
@@ -66,6 +71,7 @@ export function FcSelect<T extends string = string>({
     if (!open) {
       if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
+        event.stopPropagation();
         const idx = options.findIndex((o) => o.value === value);
         setHighlighted(idx >= 0 ? idx : 0);
         setOpen(true);
@@ -73,6 +79,12 @@ export function FcSelect<T extends string = string>({
       return;
     }
 
+    if (event.key === "Tab") {
+      setOpen(false);
+      return;
+    }
+    // Listbox navigation must never seek the underlying video.
+    event.stopPropagation();
     if (event.key === "Escape") {
       event.preventDefault();
       setOpen(false);
@@ -116,6 +128,7 @@ export function FcSelect<T extends string = string>({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={open ? `${listboxId}-${highlighted}` : undefined}
         aria-label={ariaLabel}
         disabled={disabled}
         onClick={() => {
@@ -135,6 +148,9 @@ export function FcSelect<T extends string = string>({
             return (
               <button
                 key={opt.value}
+                id={`${listboxId}-${idx}`}
+                tabIndex={-1}
+                onMouseDown={(event) => event.preventDefault()}
                 type="button"
                 role="option"
                 aria-selected={isSelected}

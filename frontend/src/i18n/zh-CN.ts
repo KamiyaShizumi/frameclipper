@@ -65,6 +65,21 @@ export interface Dictionary {
   details: string;
   emptyStateTitle: string;
   emptyStateHint: string;
+  workspace: {
+    preview: string;
+    export: string;
+    timecode: string;
+    advanced: string;
+    editExport: string;
+    chooseFolder: string;
+    sectionTarget: string;
+    sectionFormat: string;
+    sectionDestination: string;
+    inspectorSettings: string;
+    inspectorPlan: string;
+    inspectorTasks: string;
+    timelineLabel: string;
+  };
   panelResize: string;
   dropNotFixture: string;
   panelPreviewTitle: string;
@@ -78,6 +93,7 @@ export interface Dictionary {
     copied: string;
     streamSwitched: (index: number) => string;
     indexCompleted: string;
+    grabbedFrame: (label: string) => string;
   };
   mediaSummary: {
     container: string;
@@ -140,6 +156,7 @@ export interface Dictionary {
     markIn: string;
     markOut: string;
     jumpTo: string;
+    grabCurrentFrame: string;
     precisionMs: string;
     precisionUs: string;
     frameCounter: string;
@@ -186,6 +203,17 @@ export interface Dictionary {
     losslessImageMode: string;
     nativePixelsMode: string;
     stillFormat: string;
+    stillFormatPngHdrLabel: string;
+    stillFormatDescPngSdr: string;
+    stillFormatDescPngHdr: string;
+    stillFormatDescPngHdrUnsupported: string;
+    stillFormatDescSdrOnly: string;
+    stillFormatDescRaw: string;
+    stillFormatDescRawRpu: string;
+    stillFormatUnavailableTitle: string;
+    switchToRaw: string;
+    switchToHdrPng: string;
+    switchToStill: string;
     hdrPngHint: string;
     rpuHint: string;
     allowDuplicates: string;
@@ -201,7 +229,21 @@ export interface Dictionary {
     streamSelection: string;
     referenceStreamLocked: string;
     clipDolbyHint: string;
+    clipProfile81ReadyBadge: string;
+    clipProfile81ReadyTitle: string;
+    clipProfile7Badge: string;
+    clipProfile7Title: string;
     clipProfile7Hint: string;
+    clipUnavailableBadge: string;
+    clipContainerUnsupportedTitle: string;
+    clipContainerUnsupportedHint: string;
+    clipSourceUnsupportedTitle: string;
+    clipSourceUnsupportedHint: string;
+    clipNeedsFullIndexTitle: string;
+    clipNeedsFullIndexHint: string;
+    clipIndexLimitHint: string;
+    clipAudioUnsupportedHint: string;
+    clipAudioMultipleHint: string;
     clipScope: string;
     streamRetain: string;
     streamExclude: string;
@@ -232,6 +274,7 @@ export interface Dictionary {
     rangeEvidenceVerified: string;
     framesCount: string;
     remuxNoReencode: string;
+    remuxPreservesRpu: string;
     willReencodeBanner: string;
     streamPlan: string;
     aacCopy: (index: number, packets: number, rate: number, channels: number) => string;
@@ -406,10 +449,25 @@ export const zhCN: Dictionary = {
   retry: "重试",
   details: "详情",
   emptyStateTitle: "打开视频，查看每一帧",
-  emptyStateHint: "选择视频文件，或拖放到此处开始。",
+  emptyStateHint: "定格一帧，或标记一段视频。导出前可以先检查结果。",
+  workspace: {
+    preview: "预览",
+    export: "导出",
+    timecode: "时间码",
+    advanced: "更多选项",
+    editExport: "导出设置",
+    chooseFolder: "选择输出目录",
+    sectionTarget: "目标与范围",
+    sectionFormat: "格式与规则",
+    sectionDestination: "输出位置",
+    inspectorSettings: "导出设置",
+    inspectorPlan: "预检方案",
+    inspectorTasks: "任务队列",
+    timelineLabel: "时间轴",
+  },
   panelResize: "调整预览区宽度",
   dropNotFixture: "模拟模式仅包含示例文件 C:\\FrameClipperFixtures\\Theater.mkv，暂不支持外部拖放文件。",
-  panelPreviewTitle: "面板 1 - 视频预览与时间线",
+  panelPreviewTitle: "预览与时间线",
   panelExportTitle: "静帧与视频导出",
   toasts: {
     markedIn: (frame) => `已设起点：第 ${frame} 帧`,
@@ -420,6 +478,7 @@ export const zhCN: Dictionary = {
     copied: "已复制到剪贴板",
     streamSwitched: (index) => `已切换活动视频流至 #${index}`,
     indexCompleted: "帧索引已完成",
+    grabbedFrame: (label) => `已填入静帧目标：${label}`,
   },
   mediaSummary: {
     container: "容器",
@@ -498,6 +557,7 @@ export const zhCN: Dictionary = {
     markIn: "起点",
     markOut: "终点",
     jumpTo: "跳转",
+    grabCurrentFrame: "抓取当前帧",
     precisionMs: "毫秒 ms",
     precisionUs: "微秒 μs",
     frameCounter: "帧",
@@ -544,8 +604,19 @@ export const zhCN: Dictionary = {
     losslessImageMode: "无损图像模式",
     nativePixelsMode: "原生像素模式",
     stillFormat: "输出格式",
-    hdrPngHint: "HDR PNG 需要经确认的 10 位 BT.2020/PQ 基本层，输出 16 位 RGB，并保留可核对的 HDR 静态元数据。",
-    rpuHint: "选中帧的 Dolby Vision 动态元数据（RPU）通过校验后，会另存为 .rpu 和 JSON 文件。",
+    stillFormatPngHdrLabel: "PNG（16 位 HDR）",
+    stillFormatDescPngSdr: "无损 RGB 图像，保留原始尺寸",
+    stillFormatDescPngHdr: "16 位 RGB，保留支持的 HDR 静态色彩信息，不内嵌 RPU",
+    stillFormatDescPngHdrUnsupported: "需要经确认的 10 位 BT.2020/PQ 基本层",
+    stillFormatDescSdrOnly: "仅支持 SDR",
+    stillFormatDescRaw: "保留原生解码像素与伴随 JSON 元数据",
+    stillFormatDescRawRpu: "保留原生像素与 JSON；校验通过的 RPU 另存为 .rpu",
+    stillFormatUnavailableTitle: "当前所选静帧格式不可用于此视频",
+    switchToRaw: "切换到原生像素 RAW",
+    switchToHdrPng: "切换到 16 位 HDR PNG",
+    switchToStill: "切换到静帧提取",
+    hdrPngHint: "16 位 HDR PNG 保留支持的 HDR 静态色彩信息（BT.2020/PQ、cICP / mDCV / cLLI），但不内嵌 Dolby Vision RPU，也不执行 Dolby Vision 渲染。",
+    rpuHint: "PNG 与 RAW 均不内嵌 Dolby Vision RPU；选中帧通过校验的 RPU 会另存为同名 .rpu 和 .json 文件。",
     allowDuplicates: "保留重复映射帧",
     allowDuplicatesHint: "默认去重并保持首次出现顺序",
     clipStart: "起始位置",
@@ -558,8 +629,22 @@ export const zhCN: Dictionary = {
     encoderAuto: "自动（匹配源编码）",
     streamSelection: "流选择与策略",
     referenceStreamLocked: "当前参考流",
-    clipDolbyHint: "支持原码截取含 HDR10 兼容基本层的 Dolby Vision Profile 8.1 MP4，并保留码流中已有的 RPU。",
-    clipProfile7Hint: "暂不支持 Dolby Vision Profile 7 截片。可切换到静帧提取，归档选中帧中可核对的 RPU。",
+    clipDolbyHint: "支持含 HDR10 兼容基本层的 Dolby Vision Profile 8.1 HEVC MP4 原码截片（不重编码），可保留码流中的逐帧 RPU。",
+    clipProfile81ReadyBadge: "可执行预检",
+    clipProfile81ReadyTitle: "Dolby Vision Profile 8.1 原码截片",
+    clipProfile7Badge: "Profile 7 不支持",
+    clipProfile7Title: "不支持 Dolby Vision Profile 7 截片",
+    clipProfile7Hint: "暂不支持 Dolby Vision Profile 7 截片。可切换到静帧提取查看此来源可用的格式。",
+    clipUnavailableBadge: "当前源暂不可截片",
+    clipContainerUnsupportedTitle: "当前封装容器暂不支持原码截片",
+    clipContainerUnsupportedHint: "当前视频流为 Dolby Vision Profile 8.1，但原码截片目前仅支持非 QuickTime 的 MP4 封装，不会静默转封或重编码。",
+    clipSourceUnsupportedTitle: "当前视频暂不支持原码截片",
+    clipSourceUnsupportedHint: "当前版本的原码截片仅支持含 HDR10 兼容基本层的 Dolby Vision Profile 8.1 HEVC MP4（可保留逐帧 RPU），其他格式不会静默转换。如需导出当前画面，请使用静帧提取。",
+    clipNeedsFullIndexTitle: "截片预检前需建立完整索引",
+    clipNeedsFullIndexHint: "请先为当前视频建立完整索引以确认起止帧边界。",
+    clipIndexLimitHint: "当前视频已达到 500,000 帧索引上限，无法确认完整索引，因此暂不可执行原码截片。",
+    clipAudioUnsupportedHint: "需要 MP4 中的 48 kHz AAC-LC 音轨，时间基为 1/48000，声道布局为单声道或立体声。",
+    clipAudioMultipleHint: "最多保留一条 AAC 音轨，请排除其余音轨。",
     clipScope: "请从 IDR 帧开始，在下一个 IDR 的前一帧或视频末帧结束。首尾均对齐时可保留一条 48 kHz AAC-LC 音轨。",
     streamRetain: "保留",
     streamExclude: "排除",
@@ -600,6 +685,7 @@ export const zhCN: Dictionary = {
     rangeEvidenceVerified: "已验证边界",
     framesCount: "帧",
     remuxNoReencode: "仅重新封装 / 不重编码",
+    remuxPreservesRpu: "原码复制（不重编码），保留码流中的逐帧 Dolby Vision RPU",
     willReencodeBanner: "将重编码",
     streamPlan: "逐流处理计划",
     aacCopy: (index, packets, rate, channels) =>
@@ -857,7 +943,7 @@ export const zhCN: Dictionary = {
       case "raw_layout_unsupported":
         return {
           title: "暂不支持该原始像素布局",
-          description: "当前源视频的像素格式尚未通过 RAW 原生导出验证，可切换为无损图像模式。",
+          description: "静帧导出支持 yuv420p 和 yuv420p10le。请选择采用其中一种像素格式的视频流。",
         };
       case "preview_cancelled":
         return { title: "预览请求已取消", description: "已切换至新的目标帧。" };
@@ -870,19 +956,19 @@ export const zhCN: Dictionary = {
       case "still_frame_number_pending":
         return { title: "还需确认全片帧号", description: "先为当前视频建立完整索引，再重新预检。" };
       case "hdr_png_unavailable":
-        return { title: "此 HDR 信号无法导出为 PNG", description: "HDR PNG 需要已验证的 10 位 BT.2020/PQ 基本层。此来源请选择原生像素和 RAW。" };
+        return { title: "此 HDR 信号无法导出为 PNG", description: "16 位 HDR PNG 需要已验证的 10 位有限范围 BT.2020/PQ 基本层。" };
       case "hdr_png_metadata_unconfirmed":
-        return { title: "无法核实 HDR 标记", description: "选中帧的色彩信号或静态 HDR 数据无法核实。请选择原生像素和 RAW。" };
+        return { title: "无法核实 HDR 标记", description: "选中帧的色彩信号或静态 HDR 元数据无法核实。请选择另一帧重新预检。" };
       case "still_hdr_png_base_layer":
-        return { title: "确认导出 16 位 HDR PNG", description: "BT.2020/PQ 基本层会转换为全幅 RGB，并核对可用的 HDR 静态数据。这张图像不执行 Dolby Vision 渲染。" };
+        return { title: "确认导出 16 位 HDR PNG", description: "BT.2020/PQ 基本层会转换为全幅 16 位 RGB，并保留支持的 HDR 静态色彩信息；图像不内嵌 Dolby Vision RPU，也不执行 Dolby Vision 渲染。" };
       case "dovi_rpu_unconfirmed":
         return { title: "无法匹配 Dolby Vision RPU", description: "导出要求在选中帧的 PTS 处确认唯一的 HEVC 访问单元。请检查源封装和时间戳，或选择其他帧。" };
       case "still_dovi_sidecar":
-        return { title: "归档原始 Dolby Vision RPU", description: "帧内有 RPU 时，同名 .rpu 文件保存原始 NAL 字节。JSON 记录源 Profile、时间和 SHA-256。此静帧导出不包含增强层视频或 Dolby Vision 播放。" };
+        return { title: "另存原始 Dolby Vision RPU", description: "PNG 与 RAW 不内嵌 RPU；帧内存在 RPU 时，会另存为同名 .rpu 与 .json 文件（记录源 Profile、时间戳与 SHA-256），不包含增强层视频或 Dolby Vision 播放。" };
       case "still_format_unavailable":
         return { title: "此格式尚未开放", description: "可用组合为原生 RAW 和符合条件的 SDR PNG、PPM、PAM。" };
       case "still_sdr_only":
-        return { title: "此格式仅支持 SDR", description: "HDR 视频请选择原生像素和 RAW。" };
+        return { title: "此格式仅支持 SDR", description: "PPM 与 PAM 仅支持 SDR 帧。请查看此来源可用的其他格式。" };
       case "still_rgb_conversion":
         return { title: "确认转换为 RGB", description: "保留原始尺寸。YUV 会重采样为 RGB。8 位源使用每通道 8 位，10 位源使用每通道 16 位。输出像素会与转换后的像素独立核对。" };
       case "still_pnm_metadata_limits":
@@ -906,7 +992,7 @@ export const zhCN: Dictionary = {
       case "export_target_limit":
         return { title: "本次最多可导出 500 帧", description: "请将较长的导出任务分批。" };
       case "clip_profile_unsupported":
-        return { title: "此视频无法原码截取", description: "请选择含 HDR10 兼容基本层的 Dolby Vision Profile 8.1 MP4 视频。" };
+        return { title: "此视频无法原码截取", description: "原码截片仅支持含 HDR10 兼容基本层的 Dolby Vision Profile 8.1 HEVC MP4（可保留逐帧 RPU），不支持 Profile 7 或其他格式的静默转换。" };
       case "clip_mode_unsupported":
         return { title: "此截片模式暂不可用", description: "请将视频原码复制到 MP4。" };
       case "clip_video_only":
@@ -939,6 +1025,76 @@ export const zhCN: Dictionary = {
         return { title: "导出暂不可用", description: "此开发版本支持打开媒体、逐帧定位和预览。" };
       case "directory_too_large":
         return { title: "目录中的项目过多", description: "请选择较小的目录，或输入媒体文件的完整路径。" };
+      case "output_name_too_long":
+        return { title: "源文件名过长", description: "源文件名加上导出后缀后超出路径长度限制，请重命名或缩短源文件名。" };
+      case "output_conflicts":
+        return { title: "输出文件名冲突过多", description: "目标目录中已有过多同名导出文件，请清理目录或更换输出目录。" };
+      case "output_sequence_busy":
+        return { title: "导出序号正被占用", description: "另一个导出任务正在分配输出序号，请稍候重试。" };
+      case "raw_dimensions_unknown":
+        return { title: "无法确认源帧尺寸", description: "当前帧缺少有效的分辨率信息，无法导出原生 RAW。" };
+      case "raw_size_limit":
+        return { title: "帧尺寸超出 RAW 解码上限", description: "当前帧像素数量超出 RAW 导出限制。" };
+      case "raw_verification_failed":
+        return { title: "RAW 像素校验失败", description: "导出的原生像素数据与布局或参考帧不一致。" };
+      case "still_metadata_unavailable":
+        return { title: "无法获取静帧元数据", description: "目标帧缺少有效 PTS 或超出探测范围，无法确认对应帧元数据。" };
+      case "still_output_invalid":
+        return { title: "静帧输出格式无效", description: "生成的图像文件头或像素数据长度不符合预期。" };
+      case "task_retry_unavailable":
+        return { title: "当前不可重试", description: "仅失败、已取消或中断的任务可重新预检并重试。" };
+      case "media_decode_reported_error":
+        return { title: "媒体解码报告错误", description: "解码器在读取目标帧时报告错误，请检查源文件或改选附近帧。" };
+      case "frame_index_limit":
+        return { title: "已达到 500,000 帧索引上限", description: "当前索引最多支持 500,000 帧，超出部分暂不纳入完整索引。" };
+      case "host_busy":
+        return { title: "媒体服务正忙", description: "媒体服务正在处理其他请求，请稍候重试。" };
+      case "file_required":
+        return { title: "请选择媒体文件", description: "目标路径不是有效的本地媒体文件。" };
+      case "local_path_required":
+        return { title: "请使用本地路径", description: "请选择本地磁盘上的文件或目录。" };
+      case "no_decoded_frames":
+        return { title: "未解码到有效帧", description: "所选流或时间区间未能解码出任何视频帧。" };
+      case "pixel_format_unknown":
+        return { title: "像素格式未知", description: "当前视频帧未提供可识别的像素格式。" };
+      case "stream_index_invalid":
+        return { title: "流索引无效", description: "所选媒体流不存在于当前文件中。" };
+      case "invalid_request":
+        return { title: "请求参数无效", description: "导出或预览参数不完整或格式有误。" };
+      case "settings_conflict":
+        return { title: "设置版本冲突", description: "设置已被其他操作更新，请刷新后重试。" };
+      case "settings_invalid":
+        return { title: "设置参数无效", description: "部分设置值不符合要求，未能保存。" };
+      case "frame_duration_unresolved":
+        return { title: "帧时长未确认", description: "当前帧缺少可核对的持续时间。" };
+      case "frame_stream_mismatch":
+        return { title: "帧与所选流不匹配", description: "索引或预览结果不属于当前活动视频流。" };
+      case "frame_hash_invalid":
+        return { title: "帧哈希校验无效", description: "解码帧的校验摘要格式无效。" };
+      case "timeline_gap":
+        return { title: "时间线存在跳变", description: "相邻帧时间戳存在异常间隔，无法按连续时间确认。" };
+      case "timeline_inferred":
+        return { title: "时间戳为推断值", description: "源流缺少可靠 PTS，当前边界无法按精确时间戳核验。" };
+      case "timeline_unresolved":
+        return { title: "时间线未确认", description: "尚无法确认目标帧在时间线上的精确位置。" };
+      case "timestamp_ambiguous":
+        return { title: "时间戳存在歧义", description: "多个帧匹配同一时间戳，无法确定唯一帧。" };
+      case "tool_failed":
+        return { title: "媒体工具执行失败", description: "底层媒体工具返回异常状态，请查看任务日志。" };
+      case "tool_timeout":
+        return { title: "媒体工具执行超时", description: "媒体工具未在规定时间内完成，请重试或缩小范围。" };
+      case "tool_output_limit":
+        return { title: "媒体工具输出超出上限", description: "媒体工具返回的数据量超出限制。" };
+      case "tool_output_invalid":
+        return { title: "媒体工具输出无效", description: "无法解析媒体工具返回的数据。" };
+      case "tool_version_mismatch":
+        return { title: "媒体工具版本不匹配", description: "捆绑的媒体工具版本与预期不符。" };
+      case "tool_checksum_mismatch":
+        return { title: "媒体工具校验和不匹配", description: "捆绑媒体工具的完整性校验未通过。" };
+      case "tool_start_failed":
+        return { title: "无法启动媒体工具", description: "媒体工具进程未能启动，请检查安装目录完整性。" };
+      case "cancelled":
+        return { title: "操作已取消", description: "当前请求已取消。" };
       default:
         return { title: notice.code, description: JSON.stringify(d) };
     }
