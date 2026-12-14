@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 from time import sleep
+import tomllib
 
 
 HERE = Path(__file__).resolve().parent
@@ -20,6 +21,7 @@ ROOT = HERE.parents[1]
 WORK = ROOT / ".agent-work"
 BUILDS = WORK / "desktop-build"
 VERSION_PATTERN = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]{3})")
+SERIES_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 RUST_TARGET = "x86_64-pc-windows-gnu"
 BACKEND = ROOT / "backend"
 MEDIA_VERSION = "9.1-essentials_build-www.gyan.dev"
@@ -42,19 +44,50 @@ def run(args, *, cwd=ROOT, env=None, **kwargs):
     return subprocess.run(args, cwd=cwd, env=env, check=True, **kwargs)
 
 
-def reserve_version():
-    state = BUILDS / "version.json"
-    local_version = tuple(json.loads(state.read_text(encoding="utf-8"))) if state.exists() else (0, 0, 0, 0)
-    tags = run(["git", "tag", "--list", "v*"], capture_output=True, text=True).stdout.splitlines()
-    tagged_versions = [
-        tuple(map(int, match.groups()))
-        for tag in tags
-        if (match := VERSION_PATTERN.fullmatch(tag[1:]))
-    ]
-    major, minor, patch, number = max([local_version, *tagged_versions])
+def release_series():
+    series = (ROOT / "VERSION").read_text(encoding="ascii").strip()
+    match = SERIES_PATTERN.fullmatch(series)
+    if not match:
+        raise RuntimeError("VERSION must be MAJOR.MINOR.PATCH without leading zeros.")
+    npm_manifest = json.loads((ROOT / "frontend/package.json").read_text(encoding="utf-8"))
+    npm_lock = json.loads((ROOT / "frontend/package-lock.json").read_text(encoding="utf-8"))
+    cargo_manifest = tomllib.loads((BACKEND / "Cargo.toml").read_text(encoding="utf-8"))
+    if any(value != series for value in (
+        npm_manifest["version"], npm_lock["version"], npm_lock["packages"][""]["version"],
+        cargo_manifest["package"]["version"],
+    )):
+        raise RuntimeError("Frontend and backend package versions must match VERSION.")
+    return tuple(map(int, match.groups()))
+
+
+def next_version(series, recorded, known):
+    versions = [(*series, 0), tuple(recorded), *known]
+    if any(
+        len(version) != 4
+        or any(type(value) is not int or not 0 <= value <= 65535 for value in version)
+        or version[3] > 999
+        for version in versions
+    ):
+        raise RuntimeError("Invalid version in build state, release series or Git tags.")
+    major, minor, patch, number = max(versions)
     if number == 999:
         patch, number = patch + 1, 0
-    number += 1
+    if patch > 65535:
+        raise RuntimeError("PATCH exceeds the Windows file-version limit.")
+    return major, minor, patch, number + 1
+
+
+def reserve_version():
+    state = BUILDS / "version.json"
+    local_version = json.loads(state.read_text(encoding="utf-8")) if state.exists() else (0, 0, 0, 0)
+    tags = run(["git", "tag", "--list", "v*"], capture_output=True, text=True).stdout.splitlines()
+    candidates = (path.name for path in BUILDS.iterdir() if path.is_dir())
+    known = [
+        tuple(map(int, match.groups()))
+        for name in [*(tag[1:] for tag in tags), *candidates]
+        if (match := VERSION_PATTERN.fullmatch(name))
+    ]
+    major, minor, patch, number = next_version(release_series(), local_version, known)
     pending = BUILDS / "version.next"
     write_json(pending, [major, minor, patch, number])
     with pending.open("rb+") as stream:
@@ -157,6 +190,7 @@ def compile_build(package, version, staging):
                         '[assembly: AssemblyProduct("Frame Clipper")]\n'
                         '[assembly: AssemblyTitle("Frame Clipper")]\n'
                         f'[assembly: AssemblyCopyright({json.dumps(copyright_notice)})]\n'
+                        f'[assembly: AssemblyVersion("{version}")]\n'
                         f'[assembly: AssemblyFileVersion("{version}")]\n'
                         f'[assembly: AssemblyInformationalVersion("{version}")]\n', encoding="ascii")
     csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
@@ -198,6 +232,8 @@ def verify_build(package, record_dir):
         env=env, timeout=30)
     source_hash = digest(fixture)
     log = temp / "verification.json"
+    info = json.loads((package / "build-info.json").read_text(encoding="utf-8"))
+    expected_version = f"{info['version']} ({info['compiled_iso_week']})"
     results = {}
     for window in ("wide", "compact"):
         log.unlink(missing_ok=True)
@@ -221,6 +257,7 @@ def verify_build(package, record_dir):
         write_json(record_dir / "verification.json", results)
         print(json.dumps(evidence, ensure_ascii=True), flush=True)
         if (result.returncode or evidence.get("compact") != (window == "compact")
+                or evidence.get("version") != expected_version
                 or not all(evidence[key] for key in ("ok", "locale_saved", "source_unchanged", "runtime_under_package"))):
             raise RuntimeError(f"Desktop verification failed. See {record_dir / 'verification.json'}")
     for name in ("temp", "runtime", "data", "cache"):

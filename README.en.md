@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="releases/README.md"><img src="https://img.shields.io/badge/Status-Development-34536B?style=flat-square" alt="Development"></a>
+  <a href="releases/README.md"><img src="https://img.shields.io/badge/Series-0.2.0-34536B?style=flat-square" alt="Version series 0.2.0"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square" alt="Windows x64">
   <img src="https://img.shields.io/badge/HDR_PNG-16_bit-007D92?style=flat-square" alt="16-bit HDR PNG">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-4B5563?style=flat-square" alt="GPL-3.0-or-later"></a>
