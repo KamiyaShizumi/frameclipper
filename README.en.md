@@ -1,71 +1,78 @@
 <p align="center">
-  <img src="art/icons/approved/frame-clipper.png" width="96" height="96" alt="Frame Clipper">
+  <img src="art/icons/approved/frame-clipper.png" width="96" height="96" alt="Frame Clipper icon">
 </p>
 
 <h1 align="center">Frame Clipper</h1>
-
-<p align="center">Copyright &copy; 2026 KamiyaShizumi &middot; <a href="COPYRIGHT">Copyright</a> &middot; <a href="LICENSE">GPL-3.0-or-later</a></p>
 
 <p align="center">
   <a href="README.md" lang="zh-Hans">简体中文</a> / <strong>English</strong>
 </p>
 
 <p align="center">
-  <strong>Find an exact frame in a video. Save a still or copy a clip without re-encoding.</strong><br>
-  Frame Clipper numbers decoded frames in presentation order and shows you which pixels, color metadata and audio tracks the export will retain.
+  <strong>Jump to a scene, then use the arrow keys to find the right frame.</strong><br>
+  Save full-size stills, sample a sequence at regular intervals, or trim a Dolby Vision clip on Windows.
 </p>
 
 <p align="center">
-  <a href="releases/README.md"><img src="https://img.shields.io/badge/Series-0.2.0-34536B?style=flat-square" alt="Version series 0.2.0"></a>
+  <a href="releases/README.md"><img src="https://img.shields.io/badge/Series-0.2.0-34536B?style=flat-square" alt="0.2.0"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square" alt="Windows x64">
   <img src="https://img.shields.io/badge/HDR_PNG-16_bit-007D92?style=flat-square" alt="16-bit HDR PNG">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--or--later-4B5563?style=flat-square" alt="GPL-3.0-or-later"></a>
 </p>
 
 <p align="center">
-  <a href="#export-a-still">Quick start</a> &nbsp;·&nbsp;
-  <a href="#choose-an-output">Formats</a> &nbsp;·&nbsp;
-  <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
-  <a href="releases/README.md">Releases</a> &nbsp;·&nbsp;
-  <a href="#project-guide">Project guide</a>
+  <a href="#export-a-still"><strong>Quick start</strong></a> &nbsp;/&nbsp;
+  <a href="#choose-an-output">Formats</a> &nbsp;/&nbsp;
+  <a href="#build-from-source">Build from source</a> &nbsp;/&nbsp;
+  <a href="releases/README.md">Release notes</a>
 </p>
 
 <p align="center">
-  <a href="docs/images/workspace.png"><img src="docs/images/workspace.png" width="100%" alt="Video preview and timeline on the left, with frame selection, format and destination controls on the right."></a><br>
-  <sub>Windows desktop workspace · Synthetic Parallax.mp4 fixture · Click to view full size</sub>
+  <a href="docs/images/workspace.png"><img src="docs/images/workspace.png" width="100%" alt="Frame Clipper showing the first frame of Parallax.mp4 with Single and PNG selected on the right."></a><br>
+  <sub>Preview on the left. Frame number, format, and destination on the right.</sub>
 </p>
 
 ## Export a still
 
-1. Press <kbd>Ctrl</kbd> + <kbd>O</kbd> to open a video. Frame Clipper indexes on demand for the first preview. Frame numbers start at 1.
-2. Press <kbd>Ctrl</kbd> + <kbd>G</kbd> to jump to a timestamp or frame number. Step with <kbd>←</kbd> and <kbd>→</kbd>, then choose **Grab Frame** to set the current frame as the export target.
-3. Pick a format and output folder. Press <kbd>Ctrl</kbd> + <kbd>E</kbd> to review the conversion and sidecars, then choose **Start Export**.
+1. Press <kbd>Ctrl</kbd> + <kbd>O</kbd> to open a video. Frame Clipper indexes the area around the playhead as you preview it.
+2. Press <kbd>Ctrl</kbd> + <kbd>G</kbd> to jump to a time or frame number. Compare adjacent frames with <kbd>←</kbd> and <kbd>→</kbd>, then select **Grab Frame**.
+3. Choose a format and output folder. Press <kbd>Ctrl</kbd> + <kbd>E</kbd> to review the export, then select **Start Export**.
 
-For example, exporting frame 3,271 of `Theater.mkv` with sequence number 1 produces `Theater.mkv.3271.1.png`. If the name is taken, Frame Clipper advances the counter.
+**Comparing several shots?** Enter their frame numbers in **Batch List** to export them together. To see how a scene changes over time, use **Fixed Interval** to save a still every 24 frames, for example.
 
-**Working through a sequence?** Use <kbd>Q</kbd>, <kbd>W</kbd>, <kbd>E</kbd>, <kbd>R</kbd>, <kbd>T</kbd>, <kbd>Y</kbd> or <kbd>U</kbd> to set the step size to 1, 2, 4, 8, 12, 24 or 30 frames. Use the arrow keys to move. To export several stills, enter a list of targets or set a fixed interval.
+Frame numbers start at 1 and follow playback order. Each filename includes the source name and frame number. For example, `Theater.mkv.3271.1.png` is frame 3,271. If a name is taken, the last number increments.
 
 ## Choose an output
 
-| Goal | Output | What the export preserves |
+| Task | Format | What you get |
 | --- | --- | --- |
-| Keep the decoded samples | RAW + JSON | Native `yuv420p` or `yuv420p10le` samples. JSON describes the layout, frame timestamp and color metadata. |
-| View or edit an SDR still | PNG, PPM, PAM | 8- or 16-bit RGB at source dimensions. Preflight lists the conversion and metadata changes. |
-| Save an HDR still | 16-bit PNG | A 10-bit, limited-range BT.2020/PQ 4:2:0 base layer converts to full-range RGB with the PQ transfer function intact. |
-| Archive per-frame Dolby Vision metadata | Separate `.rpu` file | Frame Clipper matches the RPU to the HEVC access unit and saves it alongside the image and JSON. |
-| Copy a Dolby Vision clip | MP4 | Profile 8.1 HEVC retains its in-stream RPU data. You can include one packet-aligned 48 kHz AAC-LC track. |
+| Edit an SDR still | PNG, PPM, PAM | 8-bit or 16-bit RGB at the original dimensions |
+| Save an HDR still | 16-bit PNG | BT.2020 color and the PQ transfer function |
+| Inspect pixel values | RAW + JSON | Native YUV samples with layout, timing, and color metadata |
+| Archive Dolby Vision metadata | `.rpu` | The matching frame’s RPU alongside the image and JSON |
 
-### Set the clip boundaries
+<details>
+<summary>Still image specifications and frame step shortcuts</summary>
 
-Build the full index, then mark the first and last frames with <kbd>I</kbd> and <kbd>O</kbd>. Both frames are included. Start on an IDR frame and end immediately before the next IDR or at the end of the video. Each clip must fit within both 60 seconds and 2,048 frames. The current index covers up to 500,000 frames.
+RAW supports `yuv420p` and `yuv420p10le`. HDR PNG converts a 10-bit limited-range BT.2020/PQ 4:2:0 base layer to 16-bit full-range RGB. This includes Dolby Vision Profile 7 and 8.1 sources with an HDR10-compatible base layer.
 
-Preflight checks the cut points and audio packet boundaries. The exporter then compares compressed packets, decoded frames and timestamps. When copying AAC it also compares decoded audio samples. A compatible Profile 7 base layer can supply HDR stills; clip export requires Profile 8.1. See the [verification rules](docs/API.md#视频与-aac-原码截取).
+| Key | Q | W | E | R | T | Y | U |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Frames per step | 1 | 2 | 4 | 8 | 12 | 24 | 30 |
+
+</details>
+
+## Trim a Dolby Vision clip
+
+For Dolby Vision Profile 8.1 HEVC in MP4, Frame Clipper copies the video stream directly and keeps the dynamic metadata for each frame. You can include one 48 kHz AAC-LC track if its packet boundaries align with the cut.
+
+Build a full index, then mark the first frame with <kbd>I</kbd> and the last with <kbd>O</kbd>. Both frames are included. Start on an IDR frame and end just before the next IDR or on the last frame of the video. Preflight checks both the video and audio boundaries.
+
+Each clip can span up to 60 seconds and 2,048 frames. The index covers the first 500,000 frames. See the [stream copy rules](docs/API.md#视频与-aac-原码截取).
 
 ## Build from source
 
-The development build targets Windows x64. Windows 10 22H2 x64 is the tested baseline. The [engineering log](docs/HANDOFF.md) tracks Windows 11 validation.
-
-Follow the [build guide](docs/BUILD.md) to prepare the GNU Rust toolchain, WebView2 and the pinned FFmpeg and FFprobe binaries. From the repository root, run:
+The [Windows build guide](docs/BUILD.md) lists the Rust GNU, WebView2, FFmpeg, and FFprobe requirements. Run these commands at the repository root:
 
 ```powershell
 Push-Location frontend
@@ -74,20 +81,20 @@ Pop-Location
 python.exe desktop/windows/build.py --compile-only
 ```
 
-Run `python.exe desktop/windows/build.py --verify-candidate <version>` with the four-part version printed by the build. After verification, open `FrameClipper.exe` in the directory identified by `.agent-work/desktop-build/latest.json`.
+Run `python.exe desktop/windows/build.py --verify-candidate <version>` with the four-part version from the build output. Open the folder listed in `.agent-work/desktop-build/latest.json` and launch `FrameClipper.exe`.
 
-For a browser preview with synthetic media, see the [frontend guide](frontend/README.md).
+[Browser preview](frontend/README.md) / [Release notes](releases/README.md) / [Media API](docs/API.md) / [Architecture](docs/ARCHITECTURE.md)
 
-## Project guide
+<details>
+<summary>Source and design notes</summary>
 
-| Where to look | Contents |
-| --- | --- |
-| [Build and test](docs/BUILD.md) · [Release history](releases/README.md) | Toolchain, Windows packages and tagged source snapshots |
-| [Specification](docs/SPEC.md) · [Development guidelines](docs/INST.md) | Product requirements, collaboration and acceptance criteria |
-| [Architecture](docs/ARCHITECTURE.md) · [Media API](docs/API.md) · [UI contract](contracts/v1/README.md) | Communication between the Rust media service and WebView2 |
-| [Frontend](frontend/) · [Backend](backend/) · [Windows host](desktop/windows/) | Source code, module tests and desktop build scripts |
-| [App icon](art/icons/README.md) · [Engineering log](docs/HANDOFF.md) | Icon sources, size checks and validation records |
+- [Frontend](frontend/) / [Media service](backend/) / [Windows host](desktop/windows/) / [UI contract](contracts/v1/README.md)
+- [App icon](art/icons/README.md) / [Engineering notes](docs/HANDOFF.md)
+
+</details>
 
 ## License
 
-Copyright (C) 2026 [KamiyaShizumi](https://github.com/KamiyaShizumi). Frame Clipper is licensed under [GNU GPL version 3 or later](LICENSE) (`GPL-3.0-or-later`). [Copyright](COPYRIGHT) · [Third-party components](NOTICE.md#third-party-components)
+Copyright (C) 2026 [KamiyaShizumi](https://github.com/KamiyaShizumi) Frame Clipper is licensed under the [GNU General Public License, version 3 or (at your option) any later version](LICENSE) (`GPL-3.0-or-later`).
+
+[Copyright](COPYRIGHT) / [Third-party notices](https://github.com/KamiyaShizumi/frameclipper/blob/b88d3f42233cbd11f2338545e8460e2d32c19bea/NOTICE.md)
