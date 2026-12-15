@@ -30,12 +30,13 @@ python.exe desktop/windows/build.py --compile-only
 python.exe desktop/windows/build.py --verify-candidate <构建输出的四段版本号>
 ```
 
-在常规 Windows 桌面会话执行验收。核对目录结构等迁移时，可给验收命令加上 `--keep-previous`，保留旧开发包供回退。构建号按本机记录和已获取的四段版本标签递增。维护者应在同一工作树串行分配拟发布的版本号。
+在常规 Windows 桌面会话执行验收。核对目录结构等迁移时，可给验收命令加上 `--keep-previous`，保留旧开发包供回退。[VERSION](../VERSION) 是当前发布序列的下限。构建器从该下限、本地构建目录与计数记录、已获取的四段版本标签中选最高值，再增加构建号。新序列从 001 开始。维护者应在同一工作树串行分配拟发布的版本号。
 
 通过验收后，`.agent-work/desktop-build/latest.json` 指向可启动的本地开发包。运行包内的 `FrameClipper.exe`。同一版本目录下的 `manifest.json`、`verification.json` 和 `media-service-verification.json` 分别记录源码、文件校验值、窗口验收和媒体服务检查。程序运行数据保存在包根目录内。
 
 ## 单模块检查
 
+- 从项目根目录运行 `python.exe -B desktop/windows/test_version.py`，检查版本对齐、构建号分配和进位。
 - React 前端的类型检查、测试和浏览器预览见[前端说明](../frontend/README.md)。
 - 从项目根目录运行 `node --test contracts/v1/mock.test.mjs` 验证模拟接口。
 - 已配置 GNU Rust 和 Binutils 时，可运行下面的 Rust 检查。媒体测试使用项目内生成的样本。
