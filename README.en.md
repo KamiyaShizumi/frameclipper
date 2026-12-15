@@ -4,6 +4,8 @@
 
 <h1 align="center">Frame Clipper</h1>
 
+<p align="center">Copyright &copy; 2026 KamiyaShizumi &middot; <a href="COPYRIGHT">Copyright</a> &middot; <a href="LICENSE">GPL-3.0-or-later</a></p>
+
 <p align="center">
   <a href="README.md" lang="zh-Hans">简体中文</a> / <strong>English</strong>
 </p>
