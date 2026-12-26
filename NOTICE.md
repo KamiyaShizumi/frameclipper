@@ -29,3 +29,9 @@ Frame Clipper source is licensed under `GPL-3.0-or-later`. Third-party component
 | Microsoft Edge WebView2 | Windows host. The development package uses the WebView2 loader and managed assembly with a locally installed WebView2 Runtime. |
 
 The [build script](desktop/windows/build.py) copies frontend license texts into the development package’s `licenses/` directory. The [release checklist](docs/SPEC.md#1-平台分发许可及本地化) requires a review of the packaged components, corresponding source, licenses and redistribution terms before distributing an installer.
+
+## Public binary distribution / 公开二进制分发
+
+For a downloadable Windows installer, include the exact third-party copyright and license texts for the locked Cargo dependency closure, the Rust standard library and self-contained Windows GNU runtime used by the shipped media executable, and the actual NSIS installer toolchain. Preserve the original locked crate sources, runtime/source provenance, corresponding installer recipe and SHA-256 manifest. Before public distribution, validate installation, native GUI startup, synthetic still-frame export and uninstall in an isolated Windows environment. Do not bundle FFmpeg/FFprobe or the Evergreen WebView2 Runtime without a separate redistribution review.
+
+Windows 公开安装包必须附齐锁定依赖、Rust 标准库、Windows GNU 运行时和实际安装工具链的版权、许可证、对应源码、来源与打包配方。并提供 SHA-256 校验清单与独立 Windows 实机验收。FFmpeg/FFprobe 及 WebView2 Evergreen Runtime 保持外置，除非另行完成再分发检查。

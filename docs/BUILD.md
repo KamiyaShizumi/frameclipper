@@ -51,3 +51,9 @@ cargo clippy --locked --all-targets --target x86_64-pc-windows-gnu --manifest-pa
 本项目已有本地 Rust 工具时，将 `.agent-work/tools/rust/cargo/bin/` 和 `.agent-work/tools/binutils/bin/` 加入当前进程 PATH，再将 `CARGO_HOME` 与 `RUSTUP_HOME` 指向该 Rust 目录下的 `cargo/` 与 `rustup/`。保留有离线缓存时，可为 Cargo 追加 `--config .agent-work/tools/rust/local-relay.toml` 和子命令的 `--offline` 参数。
 
 需要隔离复验共享缓冲时，可复用首次组件构建运行 [WebView2 探针](ARCHITECTURE.md#2026-12-01-webview2-首选验证)。日常验收使用上面的完整桌面构建。
+
+## Public release gate / 发行验收
+
+- Use the exact Git revision and dependency lockfiles to identify the shipped dependency closure. Include original copyright and license texts, the corresponding sources and build/installer recipe, and exact Rust/GNU/NSIS provenance. Review the actual packaged binaries, not only the dependency manifest.
+- Verify installed payloads against the SHA-256 manifest. Separately verify install, native GUI, synthetic frame export, uninstall and preservation of user-created files in an isolated Windows environment. Keep external prerequisites out of the package unless separately approved for redistribution.
+- For notice-only reissues, explicitly distinguish packaging revisions from application versions. Keep the original tag and record the new asset names and checksums.

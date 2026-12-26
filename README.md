@@ -97,4 +97,4 @@ python.exe desktop/windows/build.py --compile-only
 
 Copyright (C) 2026 [KamiyaShizumi](https://github.com/KamiyaShizumi)。Frame Clipper 采用 [GNU GPL 第 3 版或任意后续版本](LICENSE)（`GPL-3.0-or-later`）。
 
-[版权声明](COPYRIGHT) / [第三方许可](https://github.com/KamiyaShizumi/frameclipper/blob/b88d3f42233cbd11f2338545e8460e2d32c19bea/NOTICE.md)
+[版权声明](COPYRIGHT) / [第三方许可](NOTICE.md)
